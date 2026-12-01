@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""Run one offline cargo check for a repo in a bounded, queued Docker sandbox.
+
+    wrkhse-check <repo> <fmt|clippy|test|check>
+
+Local results are advisory. CI is the only evidence. See README.md.
+"""
+
+import fcntl
+import hashlib
+import os
+import re
+import secrets
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+IMAGE = "wrkhse-check:rust"
+DOCKER_CANDIDATES = ("/opt/homebrew/opt/docker/bin/docker",)
+
+MAX_CONCURRENT = 2
+QUEUE_TIMEOUT_SEC = 900
+QUEUE_POLL_SEC = 0.5
+STATE_DIR = Path.home() / ".local" / "state" / "wrkhse-check"
+
+MEMORY = "8g"
+CPUS = "6"
+CARGO_JOBS = "6"
+PIDS_LIMIT = "1024"
+CONTAINER_USER = "10001:10001"
+TMP_SIZE = "2g"
+
+HOST_GRACE_SEC = 60
+KILL_AFTER_SEC = 20
+DOCKER_CALL_TIMEOUT_SEC = 60
+CLEANUP_TIMEOUT_SEC = 90
+DRAIN_SEC = 10
+
+REGISTRY_VOLUME = "wrkhse-check-cargo-registry"
+GIT_VOLUME = "wrkhse-check-cargo-git"
+
+KINDS = ("fmt", "clippy", "test", "check")
+UNSAFE_PATH_CHARS = re.compile(r'[,"\x00-\x1f\x7f]')
+USAGE = "usage: wrkhse-check <repo> <fmt|clippy|test|check>"
+ADVISORY = (
+    "wrkhse-check: local result is advisory, not evidence. "
+    "CI is the only evidence until the owner approves otherwise."
+)
+
+
+@dataclass(frozen=True)
+class Check:
+    timeout_sec: int
+    argv: tuple[str, ...]
+
+
+CHECKS = {
+    "fmt": Check(300, ("cargo", "fmt", "--all", "--check")),
+    "clippy": Check(
+        1800,
+        (
+            "cargo", "clippy", "--locked", "--offline", "--workspace",
+            "--all-targets", "--", "-D", "warnings",
+        ),
+    ),
+    "check": Check(
+        1800,
+        (
+            "cargo", "check", "--locked", "--offline", "--workspace",
+            "--all-targets",
+        ),
+    ),
+}
+
+
+class CheckError(Exception):
+    def __init__(self, message: str, code: int = 1):
+        super().__init__(message)
+        self.code = code
+
+
+class Interrupted(BaseException):
+    def __init__(self, signum: int):
+        super().__init__(signum)
+        self.signum = signum
+
+
+@dataclass
+class Handles:
+    waiter: subprocess.Popen | None = None
+    logs: subprocess.Popen | None = None
+
+
+def parse_args(argv: list[str]) -> tuple[str, str]:
+    if len(argv) != 2:
+        raise CheckError(USAGE, 2)
+
+    repo_arg, kind = argv
+
+    if kind not in KINDS:
+        raise CheckError(f"unknown check {kind!r}. {USAGE}", 2)
+
+    return repo_arg, kind
+
+
+def refuse_test() -> CheckError:
+    return CheckError(
+        "test selection not approved: Rust tests can spawn processes even "
+        "with --lib, so no test suite is executed. Nothing ran. Use CI.",
+        3,
+    )
+
+
+def resolve_repo(repo_arg: str) -> Path:
+    try:
+        repo = Path(repo_arg).resolve(strict=True)
+    except OSError as err:
+        raise CheckError(f"repo path is not usable: {err}", 2) from err
+
+    home = Path.home().resolve()
+
+    try:
+        relative = repo.relative_to(home)
+    except ValueError as err:
+        raise CheckError(f"repo must be inside {home}", 2) from err
+
+    if not relative.parts:
+        raise CheckError("repo must be a directory below the home directory", 2)
+
+    if any(part.startswith(".") for part in relative.parts):
+        raise CheckError("repo path must not pass through a hidden directory", 2)
+
+    if UNSAFE_PATH_CHARS.search(str(repo)):
+        raise CheckError("repo path contains a comma, quote or control character", 2)
+
+    if not repo.is_dir() or not (repo / "Cargo.toml").is_file():
+        raise CheckError(f"{repo} is not a Cargo repo (no Cargo.toml)", 2)
+
+    return repo
+
+
+def target_volume(repo: Path) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", repo.name.lower()).strip("-")[:24] or "repo"
+    digest = hashlib.sha256(str(repo).encode()).hexdigest()[:10]
+
+    return f"wrkhse-check-target-{slug}-{digest}"
+
+
+def find_docker() -> str:
+    found = shutil.which("docker")
+
+    if found:
+        return found
+
+    for candidate in DOCKER_CANDIDATES:
+        if os.access(candidate, os.X_OK):
+            return candidate
+
+    raise CheckError("docker CLI not found on PATH (Brewfile installs it)", 1)
+
+
+def run_docker(
+    docker: str, args: list[str], timeout: int = DOCKER_CALL_TIMEOUT_SEC
+) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            [docker, *args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", "docker call timed out")
+
+
+def first_line(text: str) -> str:
+    lines = text.strip().splitlines()
+
+    return lines[0] if lines else "no output"
+
+
+def ensure_image(docker: str) -> None:
+    probe = run_docker(docker, ["image", "inspect", "--format", "{{.Id}}", IMAGE])
+
+    if probe.returncode == 0:
+        return
+
+    here = Path(__file__).resolve().parent
+
+    raise CheckError(
+        f"image {IMAGE} is not available ({first_line(probe.stderr)}).\n"
+        f"Build it once: docker build -t {IMAGE} {here}",
+        1,
+    )
+
+
+def open_state_dir() -> None:
+    STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    info = STATE_DIR.lstat()
+
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise CheckError(f"{STATE_DIR} must be a directory owned by you", 1)
+
+
+def try_slot(slot: int) -> int | None:
+    path = STATE_DIR / f"slot-{slot}.lock"
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+
+    try:
+        # flock locks belong to the open file description, so a child that
+        # inherits the fd keeps the slot held after this process dies.
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+
+        return None
+    except BaseException:
+        os.close(fd)
+        raise
+
+    return fd
+
+
+def describe_holders() -> str:
+    lines = []
+
+    for slot in range(MAX_CONCURRENT):
+        try:
+            text = (STATE_DIR / f"slot-{slot}.lock").read_text().strip()
+        except OSError:
+            text = ""
+
+        lines.append(f"  slot {slot}: {text or 'unknown'}")
+
+    return "\n".join(lines)
+
+
+def acquire_slot() -> tuple[int, int]:
+    open_state_dir()
+    deadline = time.monotonic() + QUEUE_TIMEOUT_SEC
+    announced = False
+
+    while True:
+        for slot in range(MAX_CONCURRENT):
+            fd = try_slot(slot)
+
+            if fd is not None:
+                return slot, fd
+
+        if time.monotonic() >= deadline:
+            raise CheckError(
+                f"queue timeout: all {MAX_CONCURRENT} slots stayed busy for "
+                f"{QUEUE_TIMEOUT_SEC}s. Holders:\n{describe_holders()}",
+                75,
+            )
+
+        if not announced:
+            print(
+                f"wrkhse-check: waiting for a free slot (max {MAX_CONCURRENT}, "
+                f"up to {QUEUE_TIMEOUT_SEC}s)",
+                file=sys.stderr,
+            )
+            announced = True
+
+        time.sleep(QUEUE_POLL_SEC)
+
+
+def record_holder(fd: int, text: str) -> None:
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, f"{text}\n".encode(), 0)
+
+
+def build_create_args(name: str, repo: Path, kind: str, check: Check) -> list[str]:
+    env = {
+        "CARGO_BUILD_JOBS": CARGO_JOBS,
+        "CARGO_TARGET_DIR": "/target",
+        "CARGO_NET_OFFLINE": "true",
+        "HOME": "/tmp",
+    }
+    args = [
+        "container", "create",
+        "--name", name,
+        "--label", "wrkhse-check=1",
+        "--label", f"wrkhse-check.kind={kind}",
+        "--pull", "never",
+        "--network", "none",
+        "--memory", MEMORY,
+        "--memory-swap", MEMORY,
+        "--cpus", CPUS,
+        "--pids-limit", PIDS_LIMIT,
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--init",
+        "--user", CONTAINER_USER,
+        "--tmpfs", f"/tmp:rw,exec,nosuid,size={TMP_SIZE}",
+        "--workdir", "/work",
+        "--mount", f"type=bind,source={repo},target=/work,readonly",
+        "--mount", f"type=volume,source={target_volume(repo)},target=/target",
+        "--mount", f"type=volume,source={REGISTRY_VOLUME},target=/usr/local/cargo/registry",
+        "--mount", f"type=volume,source={GIT_VOLUME},target=/usr/local/cargo/git",
+    ]
+
+    for key, value in env.items():
+        args += ["--env", f"{key}={value}"]
+
+    args.append(IMAGE)
+    args += ["timeout", f"--kill-after={KILL_AFTER_SEC}", str(check.timeout_sec)]
+    args += check.argv
+
+    return args
+
+
+def await_exit(handles: Handles, check: Check) -> int:
+    host_timeout = check.timeout_sec + HOST_GRACE_SEC
+
+    try:
+        out, _ = handles.waiter.communicate(timeout=host_timeout)
+    except subprocess.TimeoutExpired:
+        print(
+            f"wrkhse-check: container exceeded {host_timeout}s, killing it",
+            file=sys.stderr,
+        )
+
+        return 124
+
+    try:
+        code = int(out.strip())
+    except ValueError as err:
+        raise CheckError("could not read the container exit status", 1) from err
+
+    if code == 124:
+        print(
+            f"wrkhse-check: check hit its {check.timeout_sec}s limit inside the "
+            "container",
+            file=sys.stderr,
+        )
+
+    return code
+
+
+def execute(
+    docker: str, name: str, repo: Path, kind: str, check: Check, lock_fd: int,
+    handles: Handles,
+) -> int:
+    created = run_docker(docker, build_create_args(name, repo, kind, check))
+
+    if created.returncode != 0:
+        raise CheckError(f"docker create failed: {first_line(created.stderr)}", 1)
+
+    started = run_docker(docker, ["container", "start", name])
+
+    if started.returncode != 0:
+        raise CheckError(f"docker start failed: {first_line(started.stderr)}", 1)
+
+    # The waiter inherits the slot lock and outlives this process, so the
+    # slot stays held until the container has genuinely stopped.
+    handles.waiter = subprocess.Popen(
+        [docker, "container", "wait", name],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        pass_fds=(lock_fd,),
+        start_new_session=True,
+    )
+    handles.logs = subprocess.Popen(
+        [docker, "container", "logs", "--follow", name],
+        stdin=subprocess.DEVNULL,
+    )
+
+    return await_exit(handles, check)
+
+
+def stop_process(proc: subprocess.Popen | None) -> None:
+    if proc is None:
+        return
+
+    try:
+        proc.wait(timeout=DRAIN_SEC)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
+def cleanup(docker: str, name: str, handles: Handles) -> None:
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, signal.SIG_IGN)
+
+    # kill fails when the container is not running: only created, already
+    # stopped, or never existed. Waiting then is pointless, and docker wait on
+    # a created container blocks until the timeout, so wait only after a kill.
+    killed = run_docker(docker, ["container", "kill", name])
+
+    if killed.returncode == 0:
+        stopped = run_docker(
+            docker, ["container", "wait", name], timeout=CLEANUP_TIMEOUT_SEC
+        )
+
+        if stopped.returncode == 124:
+            print(
+                f"wrkhse-check: could not confirm container {name} stopped; its "
+                "slot stays held until it does",
+                file=sys.stderr,
+            )
+
+    stop_process(handles.logs)
+    removed = run_docker(docker, ["container", "rm", "--force", "--volumes", name])
+    gone = removed.returncode == 0 or "No such container" in removed.stderr
+
+    if gone:
+        stop_process(handles.waiter)
+    else:
+        print(
+            f"wrkhse-check: could not remove container {name}: "
+            f"{first_line(removed.stderr)}. Remove it by hand.",
+            file=sys.stderr,
+        )
+
+
+def raise_interrupted(signum: int, _frame) -> None:
+    raise Interrupted(signum)
+
+
+def run_container(
+    docker: str, repo: Path, kind: str, check: Check, slot: int, lock_fd: int
+) -> int:
+    name = f"wrkhse-check-{secrets.token_hex(8)}"
+    handles = Handles()
+
+    try:
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(signum, raise_interrupted)
+
+        record_holder(lock_fd, f"pid={os.getpid()} container={name} {kind} {repo}")
+        print(f"wrkhse-check: slot {slot}, {kind} on {repo} ({name})", file=sys.stderr)
+
+        return execute(docker, name, repo, kind, check, lock_fd, handles)
+    except Interrupted as err:
+        print(f"wrkhse-check: interrupted by signal {err.signum}", file=sys.stderr)
+
+        return 128 + err.signum
+    finally:
+        cleanup(docker, name, handles)
+
+
+def prune_stale(docker: str) -> None:
+    # Containers left by a wrapper that was killed hard; recent ones may still
+    # be read by a live wrapper, so only old ones go.
+    run_docker(
+        docker,
+        [
+            "container", "prune", "--force",
+            "--filter", "label=wrkhse-check=1",
+            "--filter", "until=1h",
+        ],
+    )
+
+
+def run(argv: list[str]) -> int:
+    repo_arg, kind = parse_args(argv)
+
+    if kind == "test":
+        raise refuse_test()
+
+    repo = resolve_repo(repo_arg)
+    check = CHECKS[kind]
+    docker = find_docker()
+    ensure_image(docker)
+    slot, lock_fd = acquire_slot()
+    prune_stale(docker)
+
+    return run_container(docker, repo, kind, check, slot, lock_fd)
+
+
+def main(argv: list[str]) -> int:
+    try:
+        code = run(argv)
+    except CheckError as err:
+        print(f"wrkhse-check: {err}", file=sys.stderr)
+        code = err.code
+    except KeyboardInterrupt:
+        code = 130
+    except OSError as err:
+        print(f"wrkhse-check: {err}", file=sys.stderr)
+        code = 1
+
+    print(ADVISORY, file=sys.stderr)
+
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

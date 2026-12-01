@@ -7,6 +7,11 @@ create +args:
 update *args:
   just script place_configs.py {{args}}
 
+[no-cd]
+[positional-arguments]
+wrkhse-check repo kind:
+  python3 "{{justfile_directory()}}/configs/wrkhse-check/wrkhse-check" "$1" "$2"
+
 setup:
   ./scripts/setup.sh
 

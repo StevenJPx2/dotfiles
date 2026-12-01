@@ -1,0 +1,4 @@
+{
+  "install_path": "~/.local/share/wrkhse-check",
+  "post_install": "chmod 755 ~/.local/share/wrkhse-check/wrkhse-check && mkdir -p ~/.local/bin && ln -sfn ~/.local/share/wrkhse-check/wrkhse-check ~/.local/bin/wrkhse-check"
+}
