@@ -1,8 +1,8 @@
 # wrkhse-check
 
 A local build queue for the wrkhse repos. One command runs one cargo check
-for one repo inside a locked-down, offline Docker container. At most two run
-on this machine at once; the rest wait.
+for one repo inside a locked-down Docker container, offline except `fetch`. At
+most two run on this machine at once; the rest wait.
 
 > [!WARNING]
 > A local result is not evidence. CI is the only evidence until the owner
@@ -16,19 +16,25 @@ just wrkhse-check ~/Documents/Projects/my-repo fmt
 ```
 
 The command takes exactly two arguments: a repo path and one of `fmt`,
-`clippy`, `test`, `check`. Anything else is rejected with usage and
-exit code 2. `test` is recognised and refused (see below).
+`clippy`, `test`, `check`, `fetch`. Anything else is rejected with usage and
+exit code 2.
 
 | Check    | Runs inside the container                                  | Limit |
 | -------- | ---------------------------------------------------------- | ----- |
 | `fmt`    | `cargo fmt --all --check`                                  | 300s  |
 | `clippy` | `cargo clippy --locked --offline --workspace --all-targets -- -D warnings` | 1800s |
 | `check`  | `cargo check --locked --offline --workspace --all-targets` | 1800s |
-| `test`   | nothing: refused, exit code 3                               | n/a   |
+| `test`   | `cargo test --locked --offline --workspace`                | 1800s |
+| `fetch`  | `cargo fetch --locked`, with network                       | 600s  |
+
+Tests run arbitrary code, contained by the same sandbox as every other kind.
+A test that needs the network or writes into the repo fails there. Only
+`cargo-mutants` is refused: it is not one of the kinds, so the allowlist
+rejects it, and mutation runs stay CI-only.
 
 Exit codes: the container's own code when it ran; 2 bad arguments or repo;
-3 test refused; 75 queue timeout; 124 timeout; 128+n interrupted by signal n;
-1 any other failure.
+75 queue timeout; 124 timeout; 128+n interrupted by signal n; 1 any other
+failure.
 
 ## Install
 
@@ -42,6 +48,20 @@ executable and links it as `~/.local/bin/wrkhse-check`. The image build is a
 one-time owner step: the official rust image has no clippy or rustfmt, and the
 sandbox cannot download them. The script stops with the build command when the
 image is missing.
+
+The runtime is the Docker CLI against OrbStack. Its VM needs at least 16 GB of
+memory so two 8 GB runs fit at once.
+
+### Image
+
+The Dockerfile pins the base image by digest:
+`rust:1-bookworm@sha256:49b7b30d7c9511319995d1d5f6ad7a1859588064d6d8cb67dac487c548d71d86`.
+To bump it, read the current digest, edit the Dockerfile and rebuild:
+
+```sh
+curl -fsS https://hub.docker.com/v2/repositories/library/rust/tags/1-bookworm \
+  | jq -r .digest
+```
 
 ## Design
 
@@ -78,7 +98,7 @@ flowchart LR
 
 | Control               | Value                                                  |
 | --------------------- | ------------------------------------------------------ |
-| Network               | `--network none`: no host or internet access               |
+| Network               | `--network none`; `fetch`: bridge                         |
 | Memory                | `--memory 8g --memory-swap 8g`                             |
 | CPU and jobs          | `--cpus 6`, `CARGO_BUILD_JOBS=6`                          |
 | Processes             | `--pids-limit 1024`, `--init`                            |
@@ -92,8 +112,10 @@ flowchart LR
 | Time                  | `timeout --kill-after=20` inside, limit + 60s on the host |
 
 The host never writes to the repo. Cargo writes only to `/target`, the two cache
-volumes and `/tmp`. The target volume is keyed by repo path so repos do not
-share build output.
+volumes and `/tmp`; `fetch` writes only to the two cache volumes. `fetch` is the
+one kind with network, and it runs no build scripts. Every other kind runs with
+`--network none` and `CARGO_NET_OFFLINE`. The target volume is keyed by repo path
+so repos do not share build output.
 
 ### Path validation
 
@@ -104,42 +126,28 @@ character, which would change how `--mount` is parsed.
 
 ## Offline caches
 
-The container has no network, so `--locked --offline` needs a committed
-`Cargo.lock` and pre-filled caches. A missing crate fails the run with a cargo
-error; nothing is downloaded. The owner fills the registry and git volumes
-with a deliberate, networked fetch, which downloads sources and runs no build
-scripts:
+Every kind except `fetch` has no network, so `--locked --offline` needs a
+committed `Cargo.lock` and filled caches. Run `wrkhse-check <repo> fetch` first
+and again after `Cargo.lock` changes. An offline kind fails with a cargo error
+on a missing crate; nothing is downloaded.
 
 ```sh
-docker run --rm \
-  --mount type=volume,source=wrkhse-check-cargo-registry,target=/usr/local/cargo/registry \
-  --mount type=volume,source=wrkhse-check-cargo-git,target=/usr/local/cargo/git \
-  --mount type=bind,source="$PWD",target=/work,readonly \
-  --user 10001:10001 -e HOME=/tmp -w /work \
-  wrkhse-check:rust cargo fetch --locked
+wrkhse-check ~/Documents/Projects/my-repo fetch
 ```
 
 A `rust-toolchain.toml` that names a toolchain the image lacks fails offline.
 
-## Why test is disabled
-
-Rust tests are arbitrary code. Even `--lib` runs test functions that can spawn
-processes, open files and sockets, and use anything the sandbox allows.
-Until a safe selection can be enforced mechanically and the owner approves it,
-`wrkhse-check <repo> test` prints `test selection not approved`, runs nothing, and
-exits with code 3. Enabling it needs an explicit owner decision about which
-tests are allowed and how that is enforced.
-
 ## Limits and risks
 
-- `fmt`, `clippy` and `check` compile the repo. Build scripts and procedural
-  macros of the repo and of its dependencies execute during that, so the
-  container is the only barrier. Offline, read-only, capability-free and
-  resource-capped, but not a VM boundary: a container escape would run as
-  your user's Docker daemon allows.
+- `clippy`, `check` and `test` compile the repo, and `test` also runs its tests.
+  Build scripts, procedural macros and test code of the repo and of its
+  dependencies execute, so the container is the only barrier. Offline,
+  read-only, capability-free and resource-capped, but not a VM boundary: a
+  container escape would run as your user's Docker daemon allows.
+- `fetch` has network but runs no build scripts. It downloads crate sources
+  into the shared cache volumes.
 - Cache volumes are shared by all repos. A repo that corrupts the registry or
   git cache affects the others. Remove the volumes to reset them.
-- The base image tag is mutable until the Dockerfile pins a digest.
 - A hard-killed wrapper cannot clean up. The container still ends at its time
   limit, the waiter keeps the slot until then, and the next run prunes it.
 - If the Docker daemon stops, the waiter exits and the slot frees at once,

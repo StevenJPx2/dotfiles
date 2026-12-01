@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run one offline cargo check for a repo in a bounded, queued Docker sandbox.
+"""Run one cargo command for a repo in a bounded, queued Docker sandbox.
 
-    wrkhse-check <repo> <fmt|clippy|test|check>
+    wrkhse-check <repo> <fmt|clippy|check|test|fetch>
 
 Local results are advisory. CI is the only evidence. See README.md.
 """
@@ -44,9 +44,11 @@ DRAIN_SEC = 10
 REGISTRY_VOLUME = "wrkhse-check-cargo-registry"
 GIT_VOLUME = "wrkhse-check-cargo-git"
 
-KINDS = ("fmt", "clippy", "test", "check")
+# The allowlist is why cargo-mutants, and anything else not named here,
+# cannot run in this sandbox.
+KINDS = ("fmt", "clippy", "check", "test", "fetch")
 UNSAFE_PATH_CHARS = re.compile(r'[,"\x00-\x1f\x7f]')
-USAGE = "usage: wrkhse-check <repo> <fmt|clippy|test|check>"
+USAGE = "usage: wrkhse-check <repo> <fmt|clippy|check|test|fetch>"
 ADVISORY = (
     "wrkhse-check: local result is advisory, not evidence. "
     "CI is the only evidence until the owner approves otherwise."
@@ -57,6 +59,7 @@ ADVISORY = (
 class Check:
     timeout_sec: int
     argv: tuple[str, ...]
+    network: str = "none"
 
 
 CHECKS = {
@@ -75,6 +78,11 @@ CHECKS = {
             "--all-targets",
         ),
     ),
+    "test": Check(
+        1800, ("cargo", "test", "--locked", "--offline", "--workspace")
+    ),
+    # fetch runs no build scripts; it is the only kind with network.
+    "fetch": Check(600, ("cargo", "fetch", "--locked"), network="bridge"),
 }
 
 
@@ -106,14 +114,6 @@ def parse_args(argv: list[str]) -> tuple[str, str]:
         raise CheckError(f"unknown check {kind!r}. {USAGE}", 2)
 
     return repo_arg, kind
-
-
-def refuse_test() -> CheckError:
-    return CheckError(
-        "test selection not approved: Rust tests can spawn processes even "
-        "with --lib, so no test suite is executed. Nothing ran. Use CI.",
-        3,
-    )
 
 
 def resolve_repo(repo_arg: str) -> Path:
@@ -280,16 +280,19 @@ def build_create_args(name: str, repo: Path, kind: str, check: Check) -> list[st
     env = {
         "CARGO_BUILD_JOBS": CARGO_JOBS,
         "CARGO_TARGET_DIR": "/target",
-        "CARGO_NET_OFFLINE": "true",
         "HOME": "/tmp",
     }
+
+    if check.network == "none":
+        env["CARGO_NET_OFFLINE"] = "true"
+
     args = [
         "container", "create",
         "--name", name,
         "--label", "wrkhse-check=1",
         "--label", f"wrkhse-check.kind={kind}",
         "--pull", "never",
-        "--network", "none",
+        "--network", check.network,
         "--memory", MEMORY,
         "--memory-swap", MEMORY,
         "--cpus", CPUS,
@@ -464,9 +467,6 @@ def prune_stale(docker: str) -> None:
 
 def run(argv: list[str]) -> int:
     repo_arg, kind = parse_args(argv)
-
-    if kind == "test":
-        raise refuse_test()
 
     repo = resolve_repo(repo_arg)
     check = CHECKS[kind]
