@@ -15,7 +15,7 @@
     "github:StevenJPx2/opencode-plugins#main::path:packages/openai-context-limit",
     // opencode-history loads from plugins/opencode-history, which `bun run release` in that repo points at a release.
   ],
-  "model": "opencode-go/hy4-flash-free",
+  "model": "opencode-go/beam-free",
   "providers": {
     "anthropic": {
       "settings": { "cache": { "ttl": "1h" } },
