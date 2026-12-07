@@ -10,7 +10,7 @@
     "{env:HOME}/Documents/Projects/opencode-agents",
     "github:StevenJPx2/opencode-plugins#main::path:packages/codemode-only",
     "github:StevenJPx2/opencode-plugins#main::path:packages/pdf-ocr",
-    "github:StevenJPx2/opencode-plugins#main::path:packages/artifacts",
+    "github:StevenJPx2/opencode-artifacts#main",
     "github:StevenJPx2/opencode-plugins#main::path:packages/ntfy-notify",
     "github:StevenJPx2/opencode-plugins#main::path:packages/openai-context-limit",
     // opencode-history loads from plugins/opencode-history, which `bun run release` in that repo points at a release.
