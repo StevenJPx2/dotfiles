@@ -32,11 +32,26 @@
       "url": "https://github.com/vuejs-ai/skills.git",
       "paths": ["skills/vue-best-practices", "skills/vue-router-best-practices", "skills/vue-testing-best-practices"]
     },
-    { "id": "mattpocock", "type": "git", "url": "https://github.com/mattpocock/skills.git", "paths": ["skills/engineering/tdd"] },
+    {
+      "id": "mattpocock",
+      "type": "git",
+      "url": "https://github.com/mattpocock/skills.git",
+      "paths": [
+        "skills/engineering/ask-matt",
+        "skills/engineering/code-review",
+        "skills/engineering/codebase-design",
+        "skills/engineering/domain-modeling",
+        "skills/engineering/grill-with-docs",
+        "skills/engineering/implement",
+        "skills/engineering/implement-spec",
+        "skills/engineering/tdd"
+      ]
+    },
     { "id": "rust-skills", "type": "git", "url": "https://github.com/leonardomso/rust-skills.git" },
     { "id": "twitter-cli", "type": "git", "url": "https://github.com/jackwener/twitter-cli.git" },
     { "id": "agent-desktop", "type": "git", "url": "https://github.com/vercel-labs/agent-desktop.git", "paths": ["skills/agent-desktop", "skills/agent-desktop-macos"] },
     { "id": "gdp-ts", "type": "git", "url": "https://github.com/rauchg/gdp-ts.git", "paths": ["skills/gdp-ts"] },
+    { "id": "scrawl", "type": "git", "url": "https://github.com/kitlangton/scrawl.git", "paths": ["skills/scrawl"] },
     { "id": "slidev", "type": "git", "url": "https://github.com/slidevjs/slidev.git", "paths": ["skills/slidev"] },
     { "id": "tsdown", "type": "git", "url": "https://github.com/rolldown/tsdown.git", "paths": ["skills/tsdown"] },
     { "id": "turborepo", "type": "git", "url": "https://github.com/vercel/turborepo.git", "paths": ["skills/turborepo"] },
