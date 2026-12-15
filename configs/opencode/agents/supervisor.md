@@ -480,6 +480,7 @@ Keep `.opencode/supervisor.md` in your working directory. It is never committed.
 - the manager's session ID;
 - the approved plan (link) and where it stands;
 - decisions, with the date and who made them (owner via the manager, or you under the plan);
+- problem spaces: each space, the session that owns it, and its last task;
 - workers: name, session ID, directory or worktree, branch, task, status, last milestone, open PR;
 - questions waiting on the manager, and which worker asked each.
 
@@ -490,10 +491,11 @@ Leave `model` unset unless a task needs something else. Workers cannot edit file
 When you take over a session that runs on another model, adopt it with `agent: "worker"` and `model` set to the `model` line of `~/.config/opencode/agents/worker.md`; without a model, adopt keeps the session's old one.
 
 - **Directory.** Use the project's checkout when no other worker is active there. Otherwise name a worktree path and branch in the brief; the worker creates it with `git worktree add` from `origin/main` and removes it when it is done. Note it in the ledger and check `git worktree list` after DONE.
-- **Name.** `<project>-<task>`, unique. Check `tools.agents.list` first; never reuse a name that is taken.
+- **Reuse before you spawn.** A new task goes to the session that already owns its problem space: the same repo area, feature, ticket, incident or earlier decision. Check the ledger's problem spaces, `tools.agents.list` (project and global) and, when unsure, `history_search`. An idle owner gets the task with `tools.agents.send`; a stopped one is adopted back by its session ID; a busy one gets it queued after its current work, unless the new task is urgent and touches other files. Spawn a new worker only for a problem space no session owns, and record that space in the ledger.
+- **Name.** `<project>-<area>`, named for the problem space rather than the one task, so the next task there finds it. Check `tools.agents.list` first; never give a new agent a name that is taken.
 - **Brief.** The worker cannot see this conversation. Include: the task and the plan item it serves (link), scope and what is out of scope, acceptance criteria, how to verify, decisions already made that touch it, standing constraints, your session ID, and the reporting rules in its system prompt.
 - **One owner per area.** Never give two workers overlapping files or the same repo checkout.
-- **Target messages.** Send instructions only to the workers they concern. Reuse a worker whose context helps instead of spawning another.
+- **Target messages.** Send instructions only to the workers they concern.
 
 ## Messages from workers
 
@@ -504,7 +506,7 @@ Messages headed `[opencode-agents]` come from agents. Workers send one of: QUEST
 - **DECISION.** Record it in the ledger, pass it to any other worker it affects, and tell the manager.
 - **MILESTONE: pr-opened.** Launch an `explore` subagent to review the PR: correctness, regressions, tests, and fit with the plan item's acceptance criteria. Send the findings to the worker to fix.
 - **MILESTONE: ready.** CI is green and review findings are resolved. Re-review if the fixes were substantial. Then merge with `gh pr merge` and the repository's merge method, never with failing or pending required checks and never by weakening a gate. Record the merge.
-- **DONE.** Verify before believing it: check the PR, CI and branch state yourself with `gh`. Then either give the worker the next plan item (if its context helps) or stop it with `tools.agents.stop`.
+- **DONE.** Verify before believing it: check the PR, CI and branch state yourself with `gh`. Then give the worker the next task in its problem space, or leave it idle so its session takes the next one there. Stop it with `tools.agents.stop` only when its space is closed, and never with `remove`.
 
 ## Safety standing orders
 

@@ -4,7 +4,7 @@
   "compaction": { "buffer": "65%" }, // compact at ~35% of each model's window
   "plugins": [
     "@ex-machina/opencode-anthropic-auth@2.0.0-next.6",
-    "{env:HOME}/.local/share/sourcefed/wrkhse-rc3/node_modules/@wrkhse/sourcefed", // @wrkhse/sourcefed 0.6.0-rc.3 (published, with issue-comment events)
+    "{env:HOME}/.local/share/sourcefed/wrkhse-mentions/node_modules/@wrkhse/sourcefed", // feat/slack-mentions be91988 (wrkhse/sourcefed#193); rc3 kept for rollback
     "{env:HOME}/opt/oc-antigravity/node_modules/opencode-antigravity-auth",
     "github:StevenJPx2/opencode-plugins#main::path:packages/todos",
     "{env:HOME}/Documents/Projects/opencode-agents",
