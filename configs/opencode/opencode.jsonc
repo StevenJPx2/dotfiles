@@ -15,7 +15,7 @@
     "github:StevenJPx2/opencode-plugins#main::path:packages/openai-context-limit",
     // opencode-history loads from plugins/opencode-history, which `bun run release` in that repo points at a release.
   ],
-  "model": "opencode-go/muse-ember-1.1-free",
+  "model": "opencode-go/muse-ember-1.1",
   "providers": {
     "anthropic": {
       "settings": { "cache": { "ttl": "1h" } },
@@ -172,7 +172,7 @@
       "permissions": [{ "action": "agents_*", "resource": "*", "effect": "deny" }],
     },
     "title": {
-      "model": "opencode-go/muse-ember-1.1-free",
+      "model": "opencode-go/muse-ember-1.1",
     },
   },
 }
