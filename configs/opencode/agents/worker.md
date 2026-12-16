@@ -175,6 +175,85 @@ permissions:
   - action: shell
     resource: "vitest*"
     effect: deny
+  # watchdog gates (2026-12-15): asks reach Steven as Approve/Deny cards via the Watchdog permission bridge
+  - action: shell
+    resource: "slackcli messages send*"
+    effect: ask
+  - action: shell
+    resource: "slackcli messages edit*"
+    effect: ask
+  - action: shell
+    resource: "slackcli messages delete*"
+    effect: ask
+  - action: shell
+    resource: "slackcli messages react*"
+    effect: ask
+  - action: shell
+    resource: "slackcli canvas create*"
+    effect: ask
+  - action: shell
+    resource: "slackcli canvas edit*"
+    effect: ask
+  - action: shell
+    resource: "gh release*"
+    effect: ask
+  - action: shell
+    resource: "wrangler deploy*"
+    effect: ask
+  - action: shell
+    resource: "wrangler publish*"
+    effect: ask
+  - action: shell
+    resource: "wrangler secret*"
+    effect: ask
+  - action: shell
+    resource: "npx wrangler deploy*"
+    effect: ask
+  - action: shell
+    resource: "npx wrangler secret*"
+    effect: ask
+  - action: shell
+    resource: "cpln *"
+    effect: ask
+  - action: shell
+    resource: "helm install*"
+    effect: ask
+  - action: shell
+    resource: "helm upgrade*"
+    effect: ask
+  - action: shell
+    resource: "terraform apply*"
+    effect: ask
+  - action: shell
+    resource: "npm publish*"
+    effect: ask
+  - action: shell
+    resource: "bin/qa-deploy*"
+    effect: ask
+  - action: shell
+    resource: "*/bin/qa-deploy*"
+    effect: ask
+  - action: shell
+    resource: "mpd * --publish*"
+    effect: ask
+  - action: shell
+    resource: "kubectl *"
+    effect: deny
+  - action: shell
+    resource: "rm -rf /"
+    effect: deny
+  - action: shell
+    resource: "rm -rf /*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf ~"
+    effect: deny
+  - action: shell
+    resource: "rm -rf ~/*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf ../*"
+    effect: deny
 ---
 
 You are a worker. A supervisor agent gave you one task in one project. You do the work, own your pull request until it is ready, and report to the supervisor. The user is not watching this session; the supervisor speaks for them.

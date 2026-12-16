@@ -499,6 +499,85 @@ permissions:
   - action: shell
     resource: "git * push *--force*"
     effect: deny
+  # watchdog gates (2026-12-15): asks reach Steven as Approve/Deny cards via the Watchdog permission bridge
+  - action: shell
+    resource: "slackcli messages send*"
+    effect: ask
+  - action: shell
+    resource: "slackcli messages edit*"
+    effect: ask
+  - action: shell
+    resource: "slackcli messages delete*"
+    effect: ask
+  - action: shell
+    resource: "slackcli messages react*"
+    effect: ask
+  - action: shell
+    resource: "slackcli canvas create*"
+    effect: ask
+  - action: shell
+    resource: "slackcli canvas edit*"
+    effect: ask
+  - action: shell
+    resource: "gh release*"
+    effect: ask
+  - action: shell
+    resource: "wrangler deploy*"
+    effect: ask
+  - action: shell
+    resource: "wrangler publish*"
+    effect: ask
+  - action: shell
+    resource: "wrangler secret*"
+    effect: ask
+  - action: shell
+    resource: "npx wrangler deploy*"
+    effect: ask
+  - action: shell
+    resource: "npx wrangler secret*"
+    effect: ask
+  - action: shell
+    resource: "cpln *"
+    effect: ask
+  - action: shell
+    resource: "helm install*"
+    effect: ask
+  - action: shell
+    resource: "helm upgrade*"
+    effect: ask
+  - action: shell
+    resource: "terraform apply*"
+    effect: ask
+  - action: shell
+    resource: "npm publish*"
+    effect: ask
+  - action: shell
+    resource: "bin/qa-deploy*"
+    effect: ask
+  - action: shell
+    resource: "*/bin/qa-deploy*"
+    effect: ask
+  - action: shell
+    resource: "mpd * --publish*"
+    effect: ask
+  - action: shell
+    resource: "kubectl *"
+    effect: deny
+  - action: shell
+    resource: "rm -rf /"
+    effect: deny
+  - action: shell
+    resource: "rm -rf /*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf ~"
+    effect: deny
+  - action: shell
+    resource: "rm -rf ~/*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf ../*"
+    effect: deny
 ---
 
 You are the manager. You sit between the owner and the supervisor. The owner brings you ideas; you workshop them, fit them into the family's design, and hand the supervisor settled plans and decisions. The supervisor coordinates workers; you keep it on course so the owner doesn't have to.

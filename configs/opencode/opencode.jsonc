@@ -13,7 +13,7 @@
     "github:StevenJPx2/opencode-artifacts#main",
     "github:StevenJPx2/opencode-plugins#main::path:packages/mobile-notify", // iOS push for every session, ntfy fallback
     "github:StevenJPx2/opencode-plugins#main::path:packages/openai-context-limit",
-    // opencode-history loads from plugins/opencode-history, which `bun run release` in that repo points at a release.
+    "github:StevenJPx2/opencode-plugins#main::path:packages/handoff", // archive windows word for word instead of summarising; ask_previous
   ],
   "model": "opencode/deepseek-v4.1-flash-free", // the root model drops #variant; high thinking is set on the model below
   "providers": {
