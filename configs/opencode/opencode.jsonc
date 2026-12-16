@@ -15,10 +15,15 @@
     "github:StevenJPx2/opencode-plugins#main::path:packages/openai-context-limit",
     // opencode-history loads from plugins/opencode-history, which `bun run release` in that repo points at a release.
   ],
-  "model": "opencode/deepseek-v4.1-flash-free#high",
+  "model": "opencode/deepseek-v4.1-flash-free", // the root model drops #variant; high thinking is set on the model below
   "providers": {
     "anthropic": {
       "settings": { "cache": { "ttl": "1h" } },
+    },
+    "opencode": {
+      "models": {
+        "deepseek-v4.1-flash-free": { "settings": { "reasoningEffort": "high" } },
+      },
     },
   },
   "mcp": {
@@ -172,7 +177,7 @@
       "permissions": [{ "action": "agents_*", "resource": "*", "effect": "deny" }],
     },
     "title": {
-      "model": "opencode/deepseek-v4.1-flash-free",
+      "model": "opencode/deepseek-v4.1-flash-free#low",
     },
   },
 }
