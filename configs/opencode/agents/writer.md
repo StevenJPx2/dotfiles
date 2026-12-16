@@ -1,7 +1,7 @@
 ---
 description: Makes file changes for a worker from a precise brief, verifies them, and reports the diff. Use for every edit, new file or test.
 mode: subagent
-model: opencode/deepseek-v4.1-flash-free#high
+model: opencode-go/deepseek-v4.1-flash#high
 color: "#F59E0B"
 permissions:
   - action: question

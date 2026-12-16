@@ -15,14 +15,14 @@
     "github:StevenJPx2/opencode-plugins#main::path:packages/openai-context-limit",
     "github:StevenJPx2/opencode-plugins#main::path:packages/handoff", // archive windows word for word instead of summarising; ask_previous
   ],
-  "model": "opencode/deepseek-v4.1-flash-free", // the root model drops #variant; high thinking is set on the model below
+  "model": "opencode-go/deepseek-v4.1-flash", // the root model drops #variant; high thinking is set on the model below
   "providers": {
     "anthropic": {
       "settings": { "cache": { "ttl": "1h" } },
     },
-    "opencode": {
+    "opencode-go": {
       "models": {
-        "deepseek-v4.1-flash-free": { "settings": { "reasoningEffort": "high" } },
+        "deepseek-v4.1-flash": { "settings": { "reasoningEffort": "high" } },
       },
     },
   },
@@ -177,7 +177,7 @@
       "permissions": [{ "action": "agents_*", "resource": "*", "effect": "deny" }],
     },
     "title": {
-      "model": "opencode/deepseek-v4.1-flash-free#low",
+      "model": "opencode-go/deepseek-v4.1-flash#low",
     },
   },
 }
