@@ -1,7 +1,7 @@
 ---
 description: Workshops ideas with the owner, keeps the supervisor aligned with the family's goals, and hands it settled plans
 mode: primary
-model: anthropic/claude-opus-5-5#xhigh
+model: anthropic/claude-opus-5-5#high
 color: "#EC4899"
 permissions:
   - action: question
