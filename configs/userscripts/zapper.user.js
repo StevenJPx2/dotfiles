@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zapper
 // @namespace    https://stjhn.xyz/userscripts
-// @version      0.1.3
+// @version      0.2.2
 // @description  Pick an element, or every element like it, then hide, restyle or edit it on this page, this site or everywhere.
 // @match        *://*/*
 // @run-at       document-start
@@ -234,70 +234,221 @@
     hostEl.id = "zapper-host";
     hostEl.style.cssText = "all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647;";
     shadow = hostEl.attachShadow({ mode: "open" });
-    shadow.innerHTML = '<style>' + UI_CSS + '</style><div class="boxes"></div><div class="hover"></div><div class="bar" hidden></div><div class="panel" hidden></div><div class="toast" hidden></div>';
+    shadow.innerHTML =
+      "<style>" + UI_CSS + "</style>" +
+      '<div class="boxes"></div><div class="hover"><span class="tag"></span></div>' +
+      '<div class="bar card" hidden></div><div class="panel card" hidden></div><div class="toast" hidden></div>';
     (document.body || document.documentElement).appendChild(hostEl);
     return shadow;
   };
   const $ = (s) => ui().querySelector(s);
   const ours = (e) => e.composedPath().includes(hostEl);
 
-  const UI_CSS = [
-    ":host { font: 13px/1.4 -apple-system, system-ui, sans-serif; color: #111; }",
-    ".hover { position: fixed; border: 2px solid #ff3b30; background: rgba(255,59,48,.08); pointer-events: none; display: none; }",
-    ".box { position: fixed; outline: 2px dashed #0a84ff; background: rgba(10,132,255,.10); pointer-events: none; }",
-    ".bar, .panel, .toast { pointer-events: auto; position: fixed; background: #fff; border: 1px solid #ccc; border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.25); }",
-    ".bar { left: 50%; bottom: 16px; transform: translateX(-50%); width: min(760px, 96vw); padding: 10px; display: grid; gap: 8px; }",
-    ".row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }",
-    "input, textarea, select { font: 12px ui-monospace, Menlo, monospace; border: 1px solid #bbb; border-radius: 6px; padding: 4px 6px; background: #fff; color: #111; }",
-    ".sel { flex: 1; min-width: 200px; }",
-    "textarea { width: 100%; min-height: 48px; box-sizing: border-box; }",
-    "button { font: 12px -apple-system, system-ui, sans-serif; border: 1px solid #bbb; border-radius: 6px; padding: 4px 9px; background: #f4f4f5; color: #111; cursor: pointer; }",
-    "button.primary { background: #0a84ff; border-color: #0a84ff; color: #fff; }",
-    "button.danger { background: #ff3b30; border-color: #ff3b30; color: #fff; }",
-    ".count { font-variant-numeric: tabular-nums; color: #555; min-width: 70px; }",
-    ".hint { color: #777; font-size: 11px; }",
-    ".panel { right: 16px; top: 16px; width: min(520px, 94vw); max-height: 70vh; overflow: auto; padding: 10px; }",
-    ".rule { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; align-items: center; padding: 6px 0; border-top: 1px solid #eee; }",
-    ".rule input.s { width: 100%; box-sizing: border-box; }",
-    ".meta { color: #666; font-size: 11px; grid-column: 2; }",
-    ".toast { left: 50%; top: 16px; transform: translateX(-50%); padding: 8px 12px; display: flex; gap: 10px; align-items: center; }",
-    "[hidden] { display: none !important; }",
-  ].join("\n");
+  // Motion follows Emil Kowalski's rules: nothing opened from a shortcut animates, the hover
+  // outline tracks the pointer instantly, only toasts move, presses scale to 0.97, and hover
+  // styles only apply to real pointers.
+  const UI_CSS = String.raw`
+    :host {
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --bg: rgba(255, 255, 255, 0.86);
+      --fg: #0a0a0a;
+      --muted: #6e6e73;
+      --faint: rgba(0, 0, 0, 0.05);
+      --line: rgba(0, 0, 0, 0.08);
+      --field: rgba(0, 0, 0, 0.04);
+      --accent: #0a84ff;
+      --accent-soft: rgba(10, 132, 255, 0.12);
+      --danger: #ff3b30;
+      --danger-soft: rgba(255, 59, 48, 0.1);
+      --shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 32px -6px rgba(0, 0, 0, 0.18);
+    }
+    /* The host's inline all: initial beats :host, so type is set on the UI itself. */
+    .card, .toast, .tag { font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+      color: var(--fg); -webkit-font-smoothing: antialiased; text-align: left; letter-spacing: normal; }
+    @media (prefers-color-scheme: dark) {
+      :host {
+        --bg: rgba(28, 28, 30, 0.84);
+        --fg: #f5f5f7;
+        --muted: #98989d;
+        --faint: rgba(255, 255, 255, 0.06);
+        --line: rgba(255, 255, 255, 0.1);
+        --field: rgba(255, 255, 255, 0.06);
+        --accent: #3b9bff;
+        --accent-soft: rgba(59, 155, 255, 0.16);
+        --danger: #ff6961;
+        --danger-soft: rgba(255, 105, 97, 0.14);
+        --shadow: 0 0 0 1px var(--line), 0 16px 40px -8px rgba(0, 0, 0, 0.6);
+      }
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    /* Page overlays: instant, they move with the pointer dozens of times a minute. */
+    .hover { position: fixed; display: none; pointer-events: none; border-radius: 4px;
+      box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 4px var(--accent-soft); background: var(--accent-soft); }
+    .tag { position: absolute; left: -1.5px; bottom: calc(100% + 6px); white-space: nowrap; max-width: 60vw;
+      overflow: hidden; text-overflow: ellipsis; padding: 2px 6px; border-radius: 5px; background: var(--accent);
+      color: #fff; font: 500 11px/16px ui-monospace, "SF Mono", Menlo, monospace; }
+    .tag.below { bottom: auto; top: calc(100% + 6px); }
+    .tag i { font-style: normal; opacity: 0.75; }
+    .box { position: fixed; pointer-events: none; border-radius: 3px; background: var(--accent-soft);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
+    .box.target { box-shadow: inset 0 0 0 2px var(--accent); }
+
+    .card { pointer-events: auto; position: fixed; background: var(--bg); box-shadow: var(--shadow);
+      backdrop-filter: blur(24px) saturate(1.8); -webkit-backdrop-filter: blur(24px) saturate(1.8); }
+
+    /* Bar */
+    .bar { left: 50%; bottom: 20px; transform: translateX(-50%); width: min(640px, calc(100vw - 32px));
+      border-radius: 16px; padding: 12px; display: grid; gap: 10px; }
+    .row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+    .spacer { flex: 1; }
+    .label { color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: 0.02em; min-width: 44px; }
+
+    input, textarea { font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--fg);
+      background: var(--field); border: 1px solid transparent; border-radius: 8px; padding: 6px 9px; outline: none;
+      transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease; }
+    input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: transparent; }
+    input::placeholder, textarea::placeholder { color: var(--muted); }
+    .sel { flex: 1; min-width: 0; }
+    textarea { width: 100%; min-height: 56px; resize: vertical; }
+    .extra { display: flex; gap: 8px; }
+    .extra input { flex: 1; min-width: 0; }
+
+    .count { flex: none; padding: 3px 9px; border-radius: 999px; font: 500 12px/18px -apple-system, system-ui, sans-serif;
+      font-variant-numeric: tabular-nums; color: var(--accent); background: var(--accent-soft); }
+    .count.bad { color: var(--danger); background: var(--danger-soft); }
+
+    button { font: 500 12px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: var(--fg);
+      background: var(--faint); border: 0; border-radius: 8px; padding: 5px 10px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+      transition: transform 160ms var(--ease-out), background-color 150ms ease, color 150ms ease; }
+    button:active { transform: scale(0.97); }
+    button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+    button.primary { background: var(--accent); color: #fff; }
+    button.ghost { background: transparent; color: var(--muted); }
+    button.danger { background: transparent; color: var(--danger); }
+    @media (hover: hover) and (pointer: fine) {
+      button:hover { background: var(--line); }
+      button.primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+      button.ghost:hover { background: var(--faint); color: var(--fg); }
+      button.danger:hover { background: var(--danger-soft); }
+    }
+    kbd { font: 500 10px/14px ui-monospace, "SF Mono", Menlo, monospace; padding: 0 4px; border-radius: 4px;
+      color: inherit; opacity: 0.6; box-shadow: inset 0 0 0 1px currentColor; }
+
+    .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 9px; background: var(--faint); }
+    .seg button { background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 7px; }
+    .seg button[aria-pressed="true"] { background: var(--bg); color: var(--fg); box-shadow: 0 0 0 0.5px var(--line), 0 1px 3px rgba(0, 0, 0, 0.12); }
+    @media (hover: hover) and (pointer: fine) {
+      .seg button:hover { background: transparent; color: var(--fg); }
+      .seg button[aria-pressed="true"]:hover { background: var(--bg); }
+    }
+    .hint { color: var(--muted); font-size: 11px; display: flex; gap: 12px; flex-wrap: wrap; }
+    .hint kbd { margin-right: 3px; }
+
+    /* Panel */
+    .panel { right: 16px; top: 16px; width: min(400px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 32px));
+      overflow: auto; border-radius: 16px; padding: 6px; overscroll-behavior: contain; }
+    .head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 10px 10px; }
+    .title { font-weight: 600; font-size: 13px; }
+    .sub { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .rule { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: center;
+      padding: 8px 8px 8px 10px; border-radius: 10px; }
+    @media (hover: hover) and (pointer: fine) { .rule:hover { background: var(--faint); } }
+    .rule .s { background: transparent; padding: 2px 6px; margin-left: -6px; width: 100%; }
+    @media (hover: hover) and (pointer: fine) { .rule .s:hover { background: var(--field); } }
+    .rule .s:focus { background: transparent; }
+    .meta { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 11px; }
+    .chip { padding: 0 6px; border-radius: 5px; background: var(--faint); color: var(--fg); font-weight: 500; line-height: 18px; }
+    .chip.hide, .chip.remove { color: var(--danger); background: var(--danger-soft); }
+    .chip.css, .chip.attr, .chip.text { color: var(--accent); background: var(--accent-soft); }
+    .detail { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+    .rule.off .s, .rule.off .meta { opacity: 0.45; }
+    .empty { padding: 24px 16px 28px; text-align: center; color: var(--muted); }
+    .empty b { display: block; color: var(--fg); font-weight: 600; margin-bottom: 4px; }
+    .foot { display: flex; gap: 4px; padding: 8px 4px 4px; border-top: 1px solid var(--line); margin-top: 4px; }
+
+    .switch { appearance: none; -webkit-appearance: none; margin: 0; width: 28px; height: 16px; border-radius: 999px; padding: 0;
+      background: var(--line); position: relative; cursor: pointer; border: 0; transition: background-color 150ms ease; }
+    .switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+      background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transition: transform 160ms var(--ease-out); }
+    .switch:checked { background: var(--accent); }
+    .switch:checked::before { transform: translateX(12px); }
+    .switch:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
+
+    /* Toast: occasional, so it may move. Sonner-style 400ms ease in, faster out. */
+    .toast { pointer-events: auto; position: fixed; left: 50%; top: 16px; transform: translate(-50%, 0);
+      display: flex; gap: 12px; align-items: center; padding: 8px 8px 8px 14px; border-radius: 999px;
+      background: var(--fg); color: var(--bg); font-weight: 500; box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.35);
+      opacity: 1; transition: opacity 400ms ease, transform 400ms ease; }
+    .toast:not(:has(button)) { padding-right: 14px; }
+    @starting-style { .toast { opacity: 0; transform: translate(-50%, -100%); } }
+    .toast.out { opacity: 0; transform: translate(-50%, -8px); transition-duration: 200ms; transition-timing-function: var(--ease-out); }
+    .toast button { background: color-mix(in srgb, var(--bg) 18%, transparent); color: var(--bg); border-radius: 999px; padding: 3px 10px; }
+    @media (hover: hover) and (pointer: fine) { .toast button:hover { background: color-mix(in srgb, var(--bg) 28%, transparent); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      .toast, .toast.out { transform: translate(-50%, 0); transition-property: opacity; }
+      @starting-style { .toast { transform: translate(-50%, 0); } }
+      button:active { transform: none; }
+      .switch::before { transition: none; }
+    }
+  `;
 
   const html = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const plural = (n, w) => n + " " + w + (n === 1 ? "" : w.endsWith("ch") ? "es" : "s");
 
   const toast = (msg, undo) => {
     const t = $(".toast");
+    clearTimeout(toast.timer);
+    clearTimeout(toast.closing);
+    t.classList.remove("out");
     t.innerHTML = "<span>" + html(msg) + "</span>" + (undo ? "<button>Undo</button>" : "");
     t.hidden = false;
-    if (undo) t.querySelector("button").onclick = () => { undo(); t.hidden = true; };
-    clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => (t.hidden = true), 6000);
+    const close = () => {
+      t.classList.add("out");
+      toast.closing = setTimeout(() => (t.hidden = true), 200);
+    };
+    if (undo) t.querySelector("button").onclick = () => { undo(); close(); };
+    // Timers pause while the tab is hidden, so a toast isn't missed.
+    const arm = (ms) => (toast.timer = setTimeout(() => (document.hidden ? arm(1000) : close()), ms));
+    arm(undo ? 6000 : 3000);
   };
 
   // ---------- picker ----------
 
-  const pick = { on: false, target: null, trail: [], extra: [], selector: "", similar: [], similarIndex: -1 };
+  const ACTIONS = [["hide", "Hide"], ["remove", "Remove"], ["css", "Style"], ["attr", "Attribute"], ["text", "Text"]];
+  const SCOPES = [["site", "This site"], ["page", "This page"], ["*", "Everywhere"]];
+  const pick = { on: false, target: null, trail: [], extra: [], selector: "", similar: [], similarIndex: -1, action: "hide", scope: "site" };
 
-  const box = (el, cls) => {
-    const r = el.getBoundingClientRect();
-    const d = document.createElement("div");
-    d.className = cls;
-    d.style.cssText = "left:" + r.left + "px;top:" + r.top + "px;width:" + r.width + "px;height:" + r.height + "px";
-    return d;
+  const place = (node, r) => {
+    node.style.left = r.left + "px";
+    node.style.top = r.top + "px";
+    node.style.width = r.width + "px";
+    node.style.height = r.height + "px";
   };
 
   const drawMatches = () => {
     const boxes = $(".boxes");
     boxes.textContent = "";
-    if (!pick.selector) return;
-    let els = [];
-    try {
-      els = [...document.querySelectorAll(pick.selector)].filter((e) => !e.closest("#zapper-host"));
-    } catch {}
-    for (const el of els.slice(0, MAX_BOXES)) boxes.appendChild(box(el, "box"));
     const c = $(".bar .count");
-    if (c) c.textContent = validSelector(pick.selector) ? els.length + " match" + (els.length === 1 ? "" : "es") : "bad selector";
+    if (!pick.selector) return;
+    if (!validSelector(pick.selector)) {
+      if (c) { c.textContent = "Invalid selector"; c.classList.add("bad"); }
+      return;
+    }
+    const els = [...document.querySelectorAll(pick.selector)].filter((e) => !e.closest("#zapper-host"));
+    for (const el of els.slice(0, MAX_BOXES)) {
+      const d = document.createElement("div");
+      d.className = el === pick.target ? "box target" : "box";
+      place(d, el.getBoundingClientRect());
+      boxes.appendChild(d);
+    }
+    if (c) {
+      c.textContent = els.length ? plural(els.length, "match") : "No matches";
+      c.classList.toggle("bad", !els.length);
+    }
   };
 
   const setSelector = (sel) => {
@@ -318,43 +469,66 @@
     pick.extra = [];
     pick.similar = similarSelectors(el);
     pick.similarIndex = -1;
-    showBar();
+    if ($(".bar").hidden) showBar();
     setSelector(selectorForPick());
   };
+
+  const seg = (group, items, current) =>
+    '<div class="seg" role="group" data-group="' + group + '">' +
+    items.map(([v, l]) => '<button data-v="' + v + '" aria-pressed="' + (v === current) + '">' + l + "</button>").join("") +
+    "</div>";
 
   const showBar = () => {
     const bar = $(".bar");
     bar.hidden = false;
     bar.innerHTML =
-      '<div class="row"><input class="sel" spellcheck="false"><span class="count"></span></div>' +
+      '<div class="row"><input class="sel" spellcheck="false" autocomplete="off" aria-label="Selector"><span class="count"></span></div>' +
       '<div class="row">' +
-      '<button data-a="up" title="↑">Parent</button><button data-a="down" title="↓">Child</button>' +
-      '<button data-a="similar" title="S">Similar</button><button data-a="exact" title="E">Exact</button>' +
-      '<select class="action"><option value="hide">Hide</option><option value="remove">Remove</option><option value="css">CSS</option><option value="attr">Attribute</option><option value="text">Text</option></select>' +
-      '<select class="scope"><option value="site">This site</option><option value="page">This page</option><option value="*">Everywhere</option></select>' +
-      '<button class="primary" data-a="save" title="Enter">Save</button><button data-a="cancel" title="Esc">Cancel</button></div>' +
-      '<div class="row extra" hidden></div>' +
-      '<div class="hint">Click picks · Shift-click adds or removes one · ↑/↓ parent/child · S cycles similar · Z zaps · Enter saves · Esc quits</div>';
+      '<button data-a="up">Parent <kbd>↑</kbd></button><button data-a="down">Child <kbd>↓</kbd></button>' +
+      '<span class="spacer"></span>' +
+      '<button data-a="exact">Exact <kbd>E</kbd></button><button data-a="similar">Similar <kbd>S</kbd></button></div>' +
+      '<div class="row"><span class="label">Do</span>' + seg("action", ACTIONS, pick.action) + "</div>" +
+      '<div class="extra" hidden></div>' +
+      '<div class="row"><span class="label">Where</span>' + seg("scope", SCOPES, pick.scope) +
+      '<span class="spacer"></span><button class="ghost" data-a="cancel">Cancel <kbd>esc</kbd></button>' +
+      '<button class="primary" data-a="save">Save <kbd>↵</kbd></button></div>' +
+      '<div class="hint"><span><kbd>⇧</kbd>click adds one</span><span><kbd>Z</kbd>hides now</span><span><kbd>⌥⇧Z</kbd>quits</span></div>';
     const sel = bar.querySelector(".sel");
     sel.value = pick.selector;
-    sel.oninput = () => { pick.selector = sel.value.trim(); drawMatches(); };
-    bar.querySelector(".action").onchange = renderExtra;
+    sel.oninput = () => { pick.selector = sel.value.trim(); pick.similarIndex = -1; drawMatches(); };
     bar.onclick = (e) => {
-      const a = e.target.dataset && e.target.dataset.a;
-      if (a) act(a);
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      const group = btn.parentElement.dataset.group;
+      if (group) return setChoice(group, btn.dataset.v);
+      if (btn.dataset.a) act(btn.dataset.a);
     };
     renderExtra();
   };
 
-  const renderExtra = () => {
-    const bar = $(".bar");
-    const action = bar.querySelector(".action").value;
-    const ex = bar.querySelector(".extra");
-    ex.hidden = !["css", "attr", "text"].includes(action);
-    if (action === "css") ex.innerHTML = '<textarea class="css" placeholder="color: red; max-width: 900px"></textarea>';
-    else if (action === "attr") ex.innerHTML = '<input class="attr" placeholder="attribute (e.g. href)"><input class="value" placeholder="value (empty removes it)">';
-    else if (action === "text") ex.innerHTML = '<input class="value" placeholder="new text" style="flex:1">';
+  const setChoice = (group, value) => {
+    pick[group] = value;
+    for (const b of $(".bar").querySelectorAll('[data-group="' + group + '"] button')) b.setAttribute("aria-pressed", String(b.dataset.v === value));
+    if (group === "action") renderExtra(true);
+  };
+
+  const renderExtra = (focus) => {
+    const ex = $(".bar .extra");
+    ex.hidden = !["css", "attr", "text"].includes(pick.action);
+    if (pick.action === "css") ex.innerHTML = '<textarea class="css" spellcheck="false" placeholder="color: crimson; max-width: 720px"></textarea>';
+    else if (pick.action === "attr") ex.innerHTML = '<input class="attr" spellcheck="false" placeholder="Attribute, e.g. href"><input class="value" spellcheck="false" placeholder="Value (empty removes it)">';
+    else if (pick.action === "text") ex.innerHTML = '<input class="value" placeholder="Replacement text">';
     else ex.textContent = "";
+    const first = ex.querySelector("input, textarea");
+    if (first && focus) first.focus();
+  };
+
+  const retarget = (el) => {
+    pick.target = el;
+    pick.extra = [];
+    pick.similar = similarSelectors(el);
+    pick.similarIndex = -1;
+    setSelector(selectorForPick());
   };
 
   const act = (a) => {
@@ -364,30 +538,20 @@
       const p = pick.target.parentElement;
       if (p && p !== document.body && p !== document.documentElement) {
         pick.trail.push(pick.target);
-        pick.target = p;
-        pick.extra = [];
-        pick.similar = similarSelectors(p);
-        pick.similarIndex = -1;
-        setSelector(selectorForPick());
+        retarget(p);
       }
     } else if (a === "down") {
       const c = pick.trail.pop();
-      if (c) {
-        pick.target = c;
-        pick.similar = similarSelectors(c);
-        pick.similarIndex = -1;
-        setSelector(selectorForPick());
-      }
+      if (c) retarget(c);
     } else if (a === "similar") {
-      if (!pick.similar.length) return toast("Nothing similar found");
+      if (!pick.similar.length) return toast("Nothing similar on this page");
       pick.similarIndex = (pick.similarIndex + 1) % pick.similar.length;
       setSelector(pick.similar[pick.similarIndex].selector);
     } else if (a === "exact") {
       pick.similarIndex = -1;
       setSelector(selectorForPick());
     } else if (a === "zap") {
-      $(".bar .action").value = "hide";
-      renderExtra();
+      setChoice("action", "hide");
       commit();
     } else if (a === "save") commit();
   };
@@ -396,9 +560,8 @@
     const bar = $(".bar");
     const selector = (bar.querySelector(".sel").value || "").trim();
     if (!selector || !validSelector(selector)) return toast("That selector isn't valid");
-    const action = bar.querySelector(".action").value;
-    const scopeChoice = bar.querySelector(".scope").value;
-    const scope = scopeChoice === "*" ? "*" : scopeChoice === "page" ? "page:" + pageKey() : "site:" + host();
+    const action = pick.action;
+    const scope = pick.scope === "*" ? "*" : pick.scope === "page" ? "page:" + pageKey() : "site:" + host();
     const rule = { id: uid(), scope, selector, action, enabled: true, created: new Date().toISOString(), from: location.href };
     if (action === "css") {
       rule.css = (bar.querySelector(".css").value || "").trim();
@@ -407,17 +570,25 @@
     if (action === "attr") {
       rule.attr = (bar.querySelector(".attr").value || "").trim();
       rule.value = bar.querySelector(".value").value;
-      if (!rule.attr) return toast("Name the attribute");
+      if (!rule.attr) return toast("Name the attribute first");
     }
     if (action === "text") rule.value = bar.querySelector(".value").value;
     const n = count(selector);
     save([...load(), rule]);
     stopPicking();
     reapply();
-    toast("Saved: " + action + " " + n + " element" + (n === 1 ? "" : "s"), () => removeRule(rule.id));
+    const verb = { hide: "Hid", remove: "Removed", css: "Styled", attr: "Changed", text: "Rewrote" }[action];
+    toast(verb + " " + plural(n, "element"), () => removeRule(rule.id));
   };
 
   const removeRule = (id) => save(load().filter((r) => r.id !== id));
+
+  const describe = (el) => {
+    const cls = stableClasses(el).slice(0, 2).map((c) => "." + c).join("");
+    const r = el.getBoundingClientRect();
+    return html(el.localName + (el.id && !looksGenerated(el.id) ? "#" + el.id : "") + cls) +
+      " <i>" + Math.round(r.width) + "×" + Math.round(r.height) + "</i>";
+  };
 
   const onMove = (e) => {
     if (ours(e)) return;
@@ -427,8 +598,14 @@
       h.style.display = "none";
       return;
     }
+    if (onMove.last === el && h.style.display === "block") return;
+    onMove.last = el;
     const r = el.getBoundingClientRect();
-    h.style.cssText = "display:block;left:" + r.left + "px;top:" + r.top + "px;width:" + r.width + "px;height:" + r.height + "px";
+    place(h, r);
+    h.style.display = "block";
+    const tag = h.querySelector(".tag");
+    tag.innerHTML = describe(el);
+    tag.classList.toggle("below", r.top < 28);
   };
 
   const onClick = (e) => {
@@ -456,16 +633,23 @@
   };
 
   const onKey = (e) => {
-    if (ours(e) && ["INPUT", "TEXTAREA", "SELECT"].includes((e.composedPath()[0] || {}).tagName) && e.key !== "Escape") {
-      if (e.key === "Enter" && (e.composedPath()[0] || {}).tagName === "INPUT") { e.preventDefault(); act("save"); }
+    const field = (e.composedPath()[0] || {}).tagName;
+    if (ours(e) && (field === "INPUT" || field === "TEXTAREA") && e.key !== "Escape") {
+      if (e.key === "Enter" && (field === "INPUT" || e.metaKey || e.ctrlKey)) { e.preventDefault(); act("save"); }
       return;
     }
     const map = { Escape: "cancel", ArrowUp: "up", ArrowDown: "down", s: "similar", S: "similar", e: "exact", E: "exact", z: "zap", Z: "zap", Enter: "save" };
     const a = map[e.key];
-    if (!a || HOTKEY(e)) return;
+    if (!a || HOTKEY(e) || e.metaKey || e.ctrlKey) return;
     e.preventDefault();
     e.stopPropagation();
     act(a);
+  };
+
+  const redraw = () => {
+    drawMatches();
+    const h = $(".hover");
+    if (onMove.last && h.style.display === "block") place(h, onMove.last.getBoundingClientRect());
   };
 
   const startPicking = () => {
@@ -478,18 +662,21 @@
     window.addEventListener("click", onClick, true);
     for (const t of ["mousedown", "mouseup", "pointerdown", "pointerup", "auxclick", "dblclick", "contextmenu"]) window.addEventListener(t, swallow, true);
     window.addEventListener("keydown", onKey, true);
-    window.addEventListener("scroll", drawMatches, true);
-    toast("Zapper: click an element · Esc to quit");
+    window.addEventListener("scroll", redraw, true);
+    window.addEventListener("resize", redraw);
+    toast("Click an element to pick it");
   };
 
   const stopPicking = () => {
     if (!pick.on) return;
     pick.on = false;
+    onMove.last = null;
     window.removeEventListener("mousemove", onMove, true);
     window.removeEventListener("click", onClick, true);
     for (const t of ["mousedown", "mouseup", "pointerdown", "pointerup", "auxclick", "dblclick", "contextmenu"]) window.removeEventListener(t, swallow, true);
     window.removeEventListener("keydown", onKey, true);
-    window.removeEventListener("scroll", drawMatches, true);
+    window.removeEventListener("scroll", redraw, true);
+    window.removeEventListener("resize", redraw);
     $(".hover").style.display = "none";
     $(".boxes").textContent = "";
     $(".bar").hidden = true;
@@ -498,35 +685,46 @@
   // ---------- rules panel ----------
 
   let panelOpen = false;
-  const scopeLabel = (s) => (s === "*" ? "everywhere" : s.startsWith("site:") ? s.slice(5) : "this page");
+  const scopeLabel = (s) => (s === "*" ? "Everywhere" : s.startsWith("site:") ? s.slice(5) : "This page");
+  const actionLabel = Object.fromEntries(ACTIONS);
+  const detail = (r) => (r.action === "css" ? r.css : r.action === "attr" ? r.attr + "=" + (r.value || "∅") : r.action === "text" ? "“" + r.value + "”" : "");
 
   const renderPanel = () => {
     const p = $(".panel");
     const all = load();
     const here = all.filter((r) => inScope(r.scope));
     p.innerHTML =
-      '<div class="row"><b style="flex:1">Zapper · ' + here.length + " rule" + (here.length === 1 ? "" : "s") + " here, " + all.length + " total</b>" +
-      '<button data-a="pick">Pick</button><button data-a="export">Export</button><button data-a="import">Import</button><button data-a="close">Close</button></div>' +
-      here
-        .map(
-          (r) =>
-            '<div class="rule" data-id="' + r.id + '"><input type="checkbox" class="on"' + (r.enabled !== false ? " checked" : "") + ">" +
-            '<input class="s" value="' + html(r.selector) + '" spellcheck="false"><button class="danger" data-a="del">Delete</button>' +
-            '<div class="meta">' + html(r.action + (r.css ? ": " + r.css : r.attr ? ": " + r.attr + "=" + (r.value || "∅") : r.action === "text" ? ": " + r.value : "")) +
-            " · " + html(scopeLabel(r.scope)) + " · " + count(r.selector) + " now</div></div>"
-        )
-        .join("") +
-      (here.length ? "" : '<div class="hint" style="padding-top:8px">No rules apply to this page yet.</div>');
+      '<div class="head"><span class="title">Zapper</span><span class="sub">' + here.length + " here · " + all.length + " total</span>" +
+      '<span class="spacer"></span><button class="primary" data-a="pick">Pick <kbd>⌥⇧Z</kbd></button>' +
+      '<button class="ghost" data-a="close" aria-label="Close">✕</button></div>' +
+      (here.length
+        ? here
+            .map((r) => {
+              const n = count(r.selector);
+              const d = detail(r);
+              return '<div class="rule' + (r.enabled === false ? " off" : "") + '" data-id="' + r.id + '">' +
+                '<input type="checkbox" class="switch on" aria-label="Enabled"' + (r.enabled !== false ? " checked" : "") + ">" +
+                '<input class="s" value="' + html(r.selector) + '" spellcheck="false" aria-label="Selector">' +
+                '<button class="danger" data-a="del">Delete</button>' +
+                '<div class="meta"><span class="chip ' + r.action + '">' + actionLabel[r.action] + "</span>" +
+                (d ? '<span class="detail">' + html(d) + "</span>" : "") +
+                "<span>" + html(scopeLabel(r.scope)) + "</span><span>·</span><span>" + plural(n, "match") + "</span></div></div>";
+            })
+            .join("")
+        : '<div class="empty"><b>No rules on this page</b>Press <kbd>⌥⇧Z</kbd> and click something to start.</div>') +
+      '<div class="foot"><button class="ghost" data-a="export">Export</button><button class="ghost" data-a="import">Import</button></div>';
     p.onclick = (e) => {
-      const a = e.target.dataset && e.target.dataset.a;
-      const id = e.target.closest(".rule") && e.target.closest(".rule").dataset.id;
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      const a = btn.dataset.a;
+      const row = btn.closest(".rule");
       if (a === "close") closePanel();
       else if (a === "pick") startPicking();
       else if (a === "export") exportRules();
       else if (a === "import") importRules();
-      else if (a === "del" && id) {
+      else if (a === "del" && row) {
         const old = load();
-        removeRule(id);
+        removeRule(row.dataset.id);
         toast("Rule deleted", () => save(old));
       }
     };
