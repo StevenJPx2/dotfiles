@@ -38,6 +38,28 @@ there), once for each match and for matches added later, with the element as
 **Run now** tries it without saving. Scripts can't be undone; disabling one
 stops it running on new elements, and a reload clears what it already did.
 
+### Asking an agent to write a Script
+
+The Script action has an **Ask** field. An OpenCode agent gets the page,
+the selector, samples of the matches and your request, then uses the Ardia
+MCP to inspect and test in your tab. Its script fills the box with a short
+note; you read it, **Run now** and **Save**. Ask again to follow up in the
+same session, or **New chat** to start over. Pick any model OpenCode offers;
+Zapper remembers the last one.
+
+Zapper talks to the OpenCode service that launchd keeps running
+(`configs/launchd/xyz.stjhn.opencode.plist`, port 40960). The first time,
+it asks for:
+
+- **Server**: `http://127.0.0.1:40960`
+- **Session folder**: a git repo for the agent's sessions, e.g.
+  `~/.local/share/zapper-agent` (`mkdir -p … && git init`); OpenCode only
+  lists models for a folder that's a project
+- **Password**: `$OPENCODE_SERVER_PASSWORD` from `secrets.fish`
+
+They're kept in Tampermonkey's storage. Sessions show up in OpenCode under
+that folder. See [ADR 0001](docs/adr/0001-zapper-calls-opencode-directly.md).
+
 Selectors skip generated class names (`css-1x2y3z`, `sc-…`, `GrFgy`) and
 prefer ids and `data-*`/`aria-*` attributes, because those survive a
 site's next deploy.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zapper
 // @namespace    https://stjhn.xyz/userscripts
-// @version      0.5.2
+// @version      0.6.0
 // @description  Pick an element, or every element like it, then hide, restyle or edit it on this page, this site or everywhere.
 // @match        *://*/*
 // @run-at       document-start
@@ -12,6 +12,10 @@
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
 // @grant        GM_addElement
+// @grant        GM_xmlhttpRequest
+// @connect      127.0.0.1
+// @connect      localhost
+// @connect      *
 // ==/UserScript==
 
 (() => {
@@ -425,6 +429,18 @@
     .extra input { flex: 1; min-width: 0; }
     .stack { display: grid; gap: 8px; width: 100%; }
     .note { color: var(--muted); font-size: 11px; }
+    .agent { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+    .agent .row input { min-width: 0; }
+    .agent .ask { flex: 1; font-family: inherit; }
+    .agent .model { width: 200px; }
+    .agent-status { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+    .agent-status .msg { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+    .agent-status.done .msg { color: var(--fg); }
+    .agent-status.error .msg { color: var(--danger); }
+    .spin { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--line); border-top-color: var(--accent);
+      animation: zapper-spin 700ms linear infinite; }
+    @keyframes zapper-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2s; } }
 
     .count { flex: none; padding: 3px 9px; border-radius: 999px; font: 500 12px/18px -apple-system, system-ui, sans-serif;
       font-variant-numeric: tabular-nums; color: var(--accent); background: var(--accent-soft); }
@@ -635,8 +651,10 @@
       ex.innerHTML = trusted(
         '<div class="stack"><textarea class="js" spellcheck="false" placeholder="' + html(JS_HINT) + '"></textarea>' +
         '<div class="row"><span class="note">Runs once on each match, and on matches added later. Can\'t be undone without a reload.</span>' +
-        '<span class="spacer"></span><button data-a="run">Run now</button></div></div>');
+        '<span class="spacer"></span><button data-a="run">Run now</button></div>' +
+        '<div class="agent"></div></div>');
     else ex.textContent = "";
+    if (pick.action === "js") renderAgent();
     ex.oninput = updatePreview;
     const first = ex.querySelector("input, textarea");
     if (first && focus) first.focus();
@@ -709,6 +727,7 @@
 
   const act = (a) => {
     if (a === "cancel") return stopPicking();
+    if (a === "connect") return connectAgent();
     if (!pick.target && a !== "save") return;
     if (a === "up") {
       const p = pick.target.parentElement;
@@ -730,6 +749,10 @@
       setChoice("action", "hide");
       commit();
     } else if (a === "run") runNow();
+    else if (a === "ask") askAgent();
+    else if (a === "stop") stopAgent();
+    else if (a === "connect") connectAgent();
+    else if (a === "newchat") newChat();
     else if (a === "save") commit();
   };
 
@@ -827,9 +850,17 @@
   };
 
   const onKey = (e) => {
-    const field = (e.composedPath()[0] || {}).tagName;
+    const node = e.composedPath()[0] || {};
+    const field = node.tagName;
     if (ours(e) && (field === "INPUT" || field === "TEXTAREA") && e.key !== "Escape") {
-      if (e.key === "Enter" && (field === "INPUT" || e.metaKey || e.ctrlKey)) { e.preventDefault(); act("save"); }
+      const inAgent = node.closest && node.closest(".agent");
+      if (e.key === "Enter" && inAgent) {
+        e.preventDefault();
+        act(node.classList.contains("ask") ? "ask" : node.classList.contains("model") ? "" : "connect");
+      } else if (e.key === "Enter" && (field === "INPUT" || e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        act("save");
+      }
       return;
     }
     const map = { Escape: "cancel", ArrowUp: "up", ArrowDown: "down", s: "similar", S: "similar", e: "exact", E: "exact", z: "zap", Z: "zap", Enter: "save" };
@@ -852,6 +883,7 @@
     ui();
     pick.on = true;
     Object.assign(pick, { target: null, trail: [], extra: [], selector: "", similar: [], similarIndex: -1 });
+    agent.session = null;
     window.addEventListener("mousemove", onMove, true);
     window.addEventListener("click", onClick, true);
     for (const t of ["mousedown", "mouseup", "pointerdown", "pointerup", "auxclick", "dblclick", "contextmenu"]) window.addEventListener(t, swallow, true);
@@ -872,9 +904,268 @@
     window.removeEventListener("scroll", redraw, true);
     window.removeEventListener("resize", redraw);
     clearPreview();
+    if (agent.busy) stopAgent();
+    unmarkForAgent();
     $(".hover").style.display = "none";
     $(".boxes").textContent = "";
     $(".bar").hidden = true;
+  };
+
+  // ---------- OpenCode agent ----------
+  // An OpenCode agent can write a Script rule. Zapper calls the local OpenCode service over
+  // HTTP (GM_xmlhttpRequest skips CORS); the agent reaches this tab through the Ardia MCP and
+  // finds it by a marker attribute on the matches. The code it sends back fills the Script box,
+  // and nothing runs or saves until you do.
+
+  const AGENT_KEY = "agent";
+  const agentSettings = () => Object.assign({ url: "http://127.0.0.1:40960", password: "", directory: "", model: "" }, GM_getValue(AGENT_KEY, {}));
+  const saveAgentSettings = (patch) => GM_setValue(AGENT_KEY, Object.assign(agentSettings(), patch));
+  const agent = { session: null, first: true, busy: false, stopped: false, models: null, token: "" };
+
+  const oc = (method, path, body, timeout = 30000) =>
+    new Promise((resolve, reject) => {
+      const s = agentSettings();
+      GM_xmlhttpRequest({
+        method,
+        url: s.url.replace(/\/$/, "") + path,
+        timeout,
+        headers: { authorization: "Basic " + btoa("opencode:" + s.password), "content-type": "application/json" },
+        data: body ? JSON.stringify(body) : undefined,
+        onload: (r) => {
+          if (r.status === 401) return reject(new Error("OpenCode refused the password"));
+          if (r.status >= 400) return reject(new Error("OpenCode answered " + r.status + ": " + (r.responseText || "").slice(0, 160)));
+          try {
+            resolve(r.responseText ? JSON.parse(r.responseText) : null);
+          } catch {
+            resolve(null);
+          }
+        },
+        onerror: () => reject(new Error("Can't reach OpenCode at " + s.url)),
+        ontimeout: () => reject(new Error("OpenCode didn't answer in time")),
+      });
+    });
+  // Models and defaults come from the session folder's OpenCode config.
+  const at = () => "location%5Bdirectory%5D=" + encodeURIComponent(agentSettings().directory);
+
+  const loadModels = async () => {
+    if (!agent.models) {
+      const [list, def] = await Promise.all([oc("GET", "/api/model?" + at()), oc("GET", "/api/model/default?" + at())]);
+      const d = def && def.data;
+      agent.models = { list: (list && list.data) || [], fallback: d && d.id ? d.providerID + "/" + d.id : "" };
+    }
+    return agent.models;
+  };
+  const modelRef = (s) => {
+    const i = s.indexOf("/");
+    return i > 0 ? { providerID: s.slice(0, i), id: s.slice(i + 1) } : null;
+  };
+
+  const renderAgent = () => {
+    const box = $(".bar .agent");
+    if (!box) return;
+    const s = agentSettings();
+    if (!s.password || !s.directory) {
+      box.innerHTML = trusted(
+        '<div class="row"><span class="label">Agent</span><span class="note">Connect OpenCode to have an agent write this script.</span></div>' +
+        '<div class="extra"><input class="oc-url" spellcheck="false" placeholder="Server" value="' + html(s.url) + '">' +
+        '<input class="oc-dir" spellcheck="false" placeholder="Session folder (a git repo)" value="' + html(s.directory) + '">' +
+        '<input class="oc-pass" type="password" placeholder="Password"><button data-a="connect">Connect</button></div>');
+      return;
+    }
+    box.innerHTML = trusted(
+      '<div class="row"><input class="ask" spellcheck="false" placeholder="' + (agent.session ? "Follow up…" : "Ask OpenCode to write it…") + '">' +
+      '<input class="model" spellcheck="false" list="zapper-models" placeholder="Model" aria-label="Model"><datalist id="zapper-models"></datalist>' +
+      '<button data-a="ask">Ask <kbd>↵</kbd></button></div><div class="agent-status" hidden></div>');
+    const model = box.querySelector(".model");
+    model.value = s.model;
+    model.onchange = () => {
+      saveAgentSettings({ model: model.value.trim() });
+      const ref = modelRef(model.value.trim());
+      if (agent.session && ref) oc("POST", "/api/session/" + agent.session + "/model", { model: ref }).catch((err) => setStatus(err.message, "error"));
+    };
+    loadModels()
+      .then((m) => {
+        const list = box.querySelector("datalist");
+        if (!list) return;
+        list.innerHTML = trusted(m.list.map((x) => '<option value="' + html(x.providerID + "/" + x.id) + '">' + html(x.name || x.id) + "</option>").join(""));
+        if (!model.value) model.placeholder = m.fallback || "Model";
+      })
+      .catch((err) => setStatus(err.message, "error"));
+  };
+
+  const setStatus = (text, kind, buttons) => {
+    const st = $(".bar .agent-status");
+    if (!st) return;
+    st.hidden = !text;
+    st.className = "agent-status" + (kind ? " " + kind : "");
+    st.innerHTML = trusted(
+      (kind === "busy" ? '<span class="spin"></span>' : "") + '<span class="msg">' + html(text) + "</span>" +
+      '<span class="spacer"></span>' + (buttons || ""));
+  };
+
+  const connectAgent = async () => {
+    const box = $(".bar .agent");
+    const url = box.querySelector(".oc-url").value.trim();
+    const directory = box.querySelector(".oc-dir").value.trim();
+    const password = box.querySelector(".oc-pass").value;
+    if (!url || !directory || !password) return toast("Fill in all three");
+    saveAgentSettings({ url, directory, password });
+    agent.models = null;
+    try {
+      const m = await loadModels();
+      if (!m.list.length) throw new Error("No models in that folder. Is it a git repo?");
+      renderAgent();
+      toast("Connected to OpenCode");
+    } catch (err) {
+      saveAgentSettings({ password: "" });
+      toast(err.message);
+    }
+  };
+
+  const unmarkForAgent = () => {
+    for (const el of document.querySelectorAll("[data-zapper-ask], [data-zapper-target]")) {
+      el.removeAttribute("data-zapper-ask");
+      el.removeAttribute("data-zapper-target");
+    }
+  };
+
+  const markForAgent = (els) => {
+    unmarkForAgent();
+    agent.token = agent.token || uid();
+    for (const el of els) el.setAttribute("data-zapper-ask", agent.token);
+    if (pick.target) pick.target.setAttribute("data-zapper-target", "");
+  };
+
+  const fence = (s) => "~~~\n" + s + "\n~~~";
+
+  const firstPrompt = (ask, els, code) => {
+    const samples = [...new Set([pick.target, ...els.slice(0, 3)].filter(Boolean))]
+      .slice(0, 3)
+      .map((el) => fence(el.outerHTML.length > 1500 ? el.outerHTML.slice(0, 1500) + "…" : el.outerHTML))
+      .join("\n");
+    return [
+      "Write a Zapper script rule for a page I have open in Ardia.",
+      "",
+      "Page: " + document.title + " (" + location.href + ")",
+      "Selector: " + pick.selector + " (" + plural(els.length, "match") + ")",
+      'Every match has the attribute data-zapper-ask="' + agent.token + '"; the element I clicked also has data-zapper-target.',
+      "",
+      "How Zapper runs a script: the code is the body of function (el) { … }, run in the page's own JavaScript world once for each matching element, and again for matches the page adds later. this and el are the element. It must be self-contained, must not assume when it runs, and should be safe to run on many elements.",
+      "",
+      "Use the Ardia MCP to find my tab: it's the one at " + location.href + " where document.querySelector('[data-zapper-ask=\"" + agent.token + "\"]') exists. Inspect it as much as you need (snapshots, the DOM, the page's own JavaScript) and test your code there the way Zapper will, by calling your function for each element of document.querySelectorAll('[data-zapper-ask=\"" + agent.token + "\"]'). You may run anything in that tab. Don't touch other tabs or any files.",
+      "",
+      "First matches (outerHTML, trimmed):",
+      samples,
+      code ? "\nThe Script box already has:\n" + fence(code) : "",
+      "",
+      "What I want: " + ask,
+      "",
+      "Reply with one or two sentences on what the script does and anything to watch for, then exactly one ```js block holding only the function body.",
+    ].join("\n");
+  };
+
+  const followUp = (ask, code) =>
+    [
+      "Follow-up: " + ask,
+      "",
+      'Same tab; the matches are marked data-zapper-ask="' + agent.token + '" again (selector: ' + pick.selector + ").",
+      code ? "The Script box now has:\n" + fence(code) : "The Script box is empty.",
+      "",
+      "Reply the same way: a sentence or two, then exactly one ```js block with the whole function body.",
+    ].join("\n");
+
+  // The reply's last js block is the script; the text around it is the summary.
+  const extract = (text) => {
+    const blocks = [...text.matchAll(/```(?:js|javascript)?[^\n]*\n([\s\S]*?)```/g)];
+    return {
+      code: blocks.length ? blocks[blocks.length - 1][1].trim() : "",
+      summary: text.replace(/```[\s\S]*?```/g, "").replace(/\s+/g, " ").trim(),
+    };
+  };
+
+  const textOf = (m) => (m.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+  const stepOf = (m) => {
+    const used = (m.content || []).filter((c) => c.type === "tool");
+    const last = used[used.length - 1];
+    if (!last) return "";
+    const code = (last.state && last.state.input && last.state.input.code) || "";
+    return /ardia/.test(code) ? "Looking at the page" : "Using " + last.name;
+  };
+
+  // Polls the session until an idle message lands after our prompt.
+  const waitForAgent = async (since) => {
+    const started = Date.now();
+    while (!agent.stopped) {
+      if (Date.now() - started > 15 * 60 * 1000) throw new Error("The agent took over 15 minutes, so Zapper stopped waiting");
+      const res = await oc("GET", "/api/session/" + agent.session + "/message?order=desc&limit=40");
+      const fresh = [];
+      for (const m of (res && res.data) || []) {
+        if (m.id === since) break;
+        fresh.unshift(m);
+      }
+      const done = fresh.find((m) => m.type === "idle");
+      const replies = fresh.filter((m) => m.type === "assistant");
+      if (done) return { outcome: done.outcome, text: textOf([...replies].reverse().find((m) => textOf(m)) || {}) };
+      const latest = replies[replies.length - 1];
+      setStatus((latest && stepOf(latest)) || "Thinking", "busy", '<span class="note">' + plural(replies.length, "step") + '</span><button class="ghost" data-a="stop">Stop</button>');
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    return { outcome: "stopped", text: "" };
+  };
+
+  const askAgent = async () => {
+    const bar = $(".bar");
+    const input = bar.querySelector(".ask");
+    const ask = input ? input.value.trim() : "";
+    if (agent.busy) return;
+    if (!ask) return toast("Say what the script should do");
+    if (!validSelector(pick.selector)) return toast("That selector isn't valid");
+    const els = [...document.querySelectorAll(pick.selector)].filter((e) => !e.closest("#zapper-host"));
+    if (!els.length) return toast("Nothing matches that selector");
+    const s = agentSettings();
+    agent.busy = true;
+    agent.stopped = false;
+    markForAgent(els);
+    setStatus("Starting", "busy");
+    try {
+      const model = modelRef(bar.querySelector(".model").value.trim() || s.model || (await loadModels()).fallback);
+      if (!agent.session) {
+        const created = await oc("POST", "/api/session", {
+          title: "Zapper · " + location.host + " · " + ask.slice(0, 60),
+          location: { directory: s.directory },
+          model,
+        });
+        agent.session = created.data.id;
+        agent.first = true;
+      }
+      const code = (bar.querySelector(".js").value || "").trim();
+      const sent = await oc("POST", "/api/session/" + agent.session + "/prompt", { text: agent.first ? firstPrompt(ask, els, code) : followUp(ask, code) });
+      agent.first = false;
+      input.value = "";
+      input.placeholder = "Follow up…";
+      const out = await waitForAgent(sent.data.id);
+      if (out.outcome === "stopped") return setStatus("Stopped", "", '<button class="ghost" data-a="newchat">New chat</button>');
+      const { code: js, summary } = extract(out.text);
+      if (!js) return setStatus(summary || "The agent didn't send a script back (" + out.outcome + ")", "error", '<button class="ghost" data-a="newchat">New chat</button>');
+      bar.querySelector(".js").value = js;
+      setStatus(summary || "Done", "done", '<button class="ghost" data-a="newchat">New chat</button>');
+    } catch (err) {
+      setStatus(err.message, "error");
+    } finally {
+      agent.busy = false;
+    }
+  };
+
+  const stopAgent = () => {
+    agent.stopped = true;
+    if (agent.session) oc("POST", "/api/session/" + agent.session + "/interrupt").catch(() => {});
+  };
+
+  const newChat = () => {
+    if (agent.busy) stopAgent();
+    agent.session = null;
+    agent.first = true;
+    renderAgent();
   };
 
   // ---------- rules panel ----------
