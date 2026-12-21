@@ -16,7 +16,8 @@ it on this page, this site or every site. Runs in Tampermonkey.
 | Enter / Esc | Save / quit |
 
 The bar's action menu has Hide, Remove, CSS, Attribute and Text, and its
-scope menu has This site, This page and Everywhere. Hide and CSS rules are a
+scope menu has This site, This page and Everywhere. Style, Attribute and Text
+preview on every match as you type, and Esc puts the page back. Hide and CSS rules are a
 single `<style>` injected at document-start, so nothing flashes; Remove,
 Attribute and Text re-run as the page changes.
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zapper
 // @namespace    https://stjhn.xyz/userscripts
-// @version      0.2.3
+// @version      0.3.1
 // @description  Pick an element, or every element like it, then hide, restyle or edit it on this page, this site or everywhere.
 // @match        *://*/*
 // @run-at       document-start
@@ -466,7 +466,7 @@
     pick.selector = sel;
     const input = $(".bar .sel");
     if (input && input.value !== sel) input.value = sel;
-    drawMatches();
+    updatePreview();
   };
 
   const selectorForPick = () => {
@@ -506,7 +506,7 @@
       '<div class="hint"><span><kbd>⇧</kbd>click adds one</span><span><kbd>Z</kbd>hides now</span><span><kbd>⌥⇧Z</kbd>quits</span></div>');
     const sel = bar.querySelector(".sel");
     sel.value = pick.selector;
-    sel.oninput = () => { pick.selector = sel.value.trim(); pick.similarIndex = -1; drawMatches(); };
+    sel.oninput = () => { pick.selector = sel.value.trim(); pick.similarIndex = -1; updatePreview(); };
     bar.onclick = (e) => {
       const btn = e.target.closest("button");
       if (!btn) return;
@@ -530,8 +530,66 @@
     else if (pick.action === "attr") ex.innerHTML = trusted('<input class="attr" spellcheck="false" placeholder="Attribute, e.g. href"><input class="value" spellcheck="false" placeholder="Value (empty removes it)">');
     else if (pick.action === "text") ex.innerHTML = trusted('<input class="value" placeholder="Replacement text">');
     else ex.textContent = "";
+    ex.oninput = updatePreview;
     const first = ex.querySelector("input, textarea");
     if (first && focus) first.focus();
+    updatePreview();
+  };
+
+  // ---------- live preview ----------
+  // Style, Attribute and Text show on the page as you type. Each update first puts back
+  // what the last one changed, so a half-typed value never sticks.
+
+  const preview = { style: null, attrs: [], texts: [] };
+
+  const clearPreview = () => {
+    // Removed, not emptied: Dark Reader keeps its own copy of an emptied <style>.
+    if (preview.style) preview.style.remove();
+    preview.style = null;
+    for (const [el, name, old] of preview.attrs.reverse()) {
+      if (old === null) el.removeAttribute(name);
+      else el.setAttribute(name, old);
+    }
+    for (const [el, nodes] of preview.texts.reverse()) el.replaceChildren(...nodes);
+    preview.attrs = [];
+    preview.texts = [];
+  };
+
+  const updatePreview = () => {
+    clearPreview();
+    const bar = shadow && shadow.querySelector(".bar");
+    const field = (c) => (bar && bar.querySelector(c) ? bar.querySelector(c).value : "");
+    if (pick.on && pick.selector && validSelector(pick.selector)) {
+      const els = [...document.querySelectorAll(pick.selector)].filter((e) => !e.closest("#zapper-host"));
+      if (pick.action === "css" && field(".css").trim()) {
+        preview.style = document.createElement("style");
+        preview.style.id = "zapper-preview";
+        preview.style.textContent = pick.selector + " { " + important(field(".css")) + " }";
+        // After the saved rules, so the preview wins ties.
+        (document.head || document.documentElement).appendChild(preview.style);
+      }
+      const name = field(".attr").trim();
+      if (pick.action === "attr" && name) {
+        for (const el of els) {
+          const old = el.getAttribute(name);
+          try {
+            if (field(".value") === "") el.removeAttribute(name);
+            else el.setAttribute(name, field(".value"));
+            preview.attrs.push([el, name, old]);
+          } catch {
+            break; // not a valid attribute name yet
+          }
+        }
+      }
+      if (pick.action === "text" && field(".value") !== "") {
+        for (const el of els) {
+          if (!el.isConnected) continue; // replaced by an earlier match's text
+          preview.texts.push([el, [...el.childNodes]]);
+          el.textContent = field(".value");
+        }
+      }
+    }
+    drawMatches();
   };
 
   const retarget = (el) => {
@@ -584,6 +642,7 @@
       if (!rule.attr) return toast("Name the attribute first");
     }
     if (action === "text") rule.value = bar.querySelector(".value").value;
+    clearPreview();
     const n = count(selector);
     save([...load(), rule]);
     stopPicking();
@@ -688,6 +747,7 @@
     window.removeEventListener("keydown", onKey, true);
     window.removeEventListener("scroll", redraw, true);
     window.removeEventListener("resize", redraw);
+    clearPreview();
     $(".hover").style.display = "none";
     $(".boxes").textContent = "";
     $(".bar").hidden = true;
