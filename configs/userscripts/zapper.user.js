@@ -1,15 +1,17 @@
 // ==UserScript==
 // @name         Zapper
 // @namespace    https://stjhn.xyz/userscripts
-// @version      0.4.2
+// @version      0.5.2
 // @description  Pick an element, or every element like it, then hide, restyle or edit it on this page, this site or everywhere.
 // @match        *://*/*
 // @run-at       document-start
 // @noframes
+// @sandbox      DOM
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
+// @grant        GM_addElement
 // ==/UserScript==
 
 (() => {
@@ -54,35 +56,39 @@
     }
   };
 
-  // Broken syntax serializes as "not all". A misspelt feature like (max-wdth: 3px) parses but
-  // is unknown, so neither it nor its negation matches; a real query always matches one of them.
-  const validMedia = (m) =>
-    !m ||
-    (window.matchMedia(m).media !== "not all" &&
-      m.split(",").every((part) => {
-        const p = part.trim();
-        if (window.matchMedia(p).matches) return true;
-        if (/^not\b/i.test(p)) return true;
-        return window.matchMedia(p.startsWith("(") ? "not all and " + p : "not " + p).matches;
-      }));
-  const mediaOn = (m) => !m || window.matchMedia(m).matches;
-
-  // Rules may carry a media query; the browser re-evaluates wrapped CSS on resize, and
-  // listeners re-run the DOM rules.
-  const watchedMedia = new Set();
-  const watchMedia = (m) => {
-    if (!m || watchedMedia.has(m) || !validMedia(m)) return;
-    watchedMedia.add(m);
-    window.matchMedia(m).addEventListener("change", () => reapply());
+  // Style rules are a CSS body nested under the selector, so they may hold plain
+  // declarations, @media/@supports blocks and nested selectors (&:hover, & > img).
+  // Every declaration, at any depth, gets !important so it beats the site's own CSS.
+  const important = (css) => {
+    let out = "";
+    let buf = "";
+    let quote = "";
+    let parens = 0;
+    const flush = (end) => {
+      const d = buf.trim();
+      buf = "";
+      if (!d && end === ";") return;
+      if (end === "{" || !d) return out += (d ? d + " " : "") + end + (end === "{" ? " " : " ");
+      const decl = d.includes(":") && !d.startsWith("@") && !/!important$/i.test(d) ? d + " !important" : d;
+      out += decl + (end === "}" ? "; }" : end) + " ";
+    };
+    for (const ch of css) {
+      if (quote) {
+        buf += ch;
+        if (ch === quote) quote = "";
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        buf += ch;
+      } else if (ch === "(" || ch === ")") {
+        parens += ch === "(" ? 1 : -1;
+        buf += ch;
+      } else if (parens > 0 || !";{}".includes(ch)) buf += ch;
+      else flush(ch);
+    }
+    flush(";");
+    return out.trim();
   };
 
-  const important = (css) =>
-    css
-      .split(";")
-      .map((d) => d.trim())
-      .filter(Boolean)
-      .map((d) => (/!important$/i.test(d) ? d : d + " !important"))
-      .join("; ");
 
   // ---------- applying ----------
 
@@ -91,12 +97,11 @@
 
   const cssFor = (rules) =>
     rules
-      .filter((r) => validSelector(r.selector) && validMedia(r.media))
+      .filter((r) => validSelector(r.selector))
       .map((r) => {
-        let css = "";
-        if (r.action === "hide") css = r.selector + " { display: none !important; }";
-        if (r.action === "css") css = r.selector + " { " + important(r.css || "") + " }";
-        return css && r.media ? "@media " + r.media + " { " + css + " }" : css;
+        if (r.action === "hide") return r.selector + " { display: none !important; }";
+        if (r.action === "css") return r.selector + " { " + important(r.css || "") + " }";
+        return "";
       })
       .filter(Boolean)
       .join("\n");
@@ -120,10 +125,10 @@
   };
 
   // What each Attribute or Text rule replaced, keyed by the rule's content, so a rule that
-  // stops applying (disabled, deleted, edited, or its media query no longer matching) can put
+  // stops applying (disabled, deleted or edited) can put
   // the page back. Removed elements can't come back until a reload.
   const touched = new Map();
-  const ruleKey = (r) => JSON.stringify([r.id, r.selector, r.action, r.attr, r.value, r.media]);
+  const ruleKey = (r) => JSON.stringify([r.id, r.selector, r.action, r.attr, r.value]);
 
   const restore = (key) => {
     for (const t of touched.get(key).changes.reverse()) {
@@ -134,12 +139,34 @@
     touched.delete(key);
   };
 
+  // Script rules: the code is a function body run in the page itself, once per matching
+  // element, as `el`. Most sites' CSP forbids eval, so it goes in through GM_addElement,
+  // which Tampermonkey lets past CSP. Elements are handed over by a one-off attribute and
+  // the outcome comes back the same way; it's null when the code didn't parse.
+  const runInPage = (code, els) => {
+    const token = uid();
+    for (const el of els) el.setAttribute("data-zapper-run", token);
+    const src =
+      "(() => { const out = { ran: 0, failed: 0, message: '' };\n" +
+      "const run = function (el) {\n" + code + "\n};\n" +
+      "for (const el of document.querySelectorAll('[data-zapper-run=\"" + token + "\"]')) {\n" +
+      "  el.removeAttribute('data-zapper-run');\n" +
+      "  try { run.call(el, el); out.ran++; }\n" +
+      "  catch (err) { out.failed++; out.message = out.message || String((err && err.message) || err); console.warn('[Zapper] script rule failed on', el, err); }\n" +
+      "}\n" +
+      "document.documentElement.setAttribute('data-zapper-result', JSON.stringify(out)); })();";
+    const script = GM_addElement("script", { textContent: src });
+    if (script) script.remove();
+    const raw = document.documentElement.getAttribute("data-zapper-result");
+    document.documentElement.removeAttribute("data-zapper-result");
+    for (const el of els) el.removeAttribute("data-zapper-run");
+    return raw ? JSON.parse(raw) : null;
+  };
+
   const applyDom = () => {
     const live = new Set();
     for (const r of active()) {
-      if (!["remove", "attr", "text"].includes(r.action) || !validSelector(r.selector)) continue;
-      watchMedia(r.media);
-      if (!validMedia(r.media) || !mediaOn(r.media)) continue;
+      if (!["remove", "attr", "text", "js"].includes(r.action) || !validSelector(r.selector)) continue;
       const key = ruleKey(r);
       live.add(key);
       if (!touched.has(key)) touched.set(key, { seen: new WeakSet(), changes: [] });
@@ -150,6 +177,12 @@
           el.remove();
           continue;
         }
+        if (r.action === "js") {
+          // Scripts can't be undone, so they run once per element and are never restored.
+          if (!t.seen.has(el)) (t.fresh = t.fresh || []).push(el);
+          t.seen.add(el);
+          continue;
+        }
         if (!t.seen.has(el)) {
           t.seen.add(el);
           t.changes.push(r.action === "text" ? { el, text: [...el.childNodes] } : { el, name: r.attr, old: el.getAttribute(r.attr) });
@@ -158,6 +191,10 @@
           if (r.value == null || r.value === "") el.removeAttribute(r.attr);
           else if (el.getAttribute(r.attr) !== r.value) el.setAttribute(r.attr, r.value);
         } else if (el.textContent !== r.value) el.textContent = r.value;
+      }
+      if (t.fresh && t.fresh.length) {
+        runInPage(r.code || "", t.fresh);
+        t.fresh = [];
       }
     }
     for (const key of [...touched.keys()]) if (!live.has(key)) restore(key);
@@ -383,9 +420,11 @@
     input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: transparent; }
     input::placeholder, textarea::placeholder { color: var(--muted); }
     .sel { flex: 1; min-width: 0; }
-    textarea { width: 100%; min-height: 56px; resize: vertical; }
+    textarea { width: 100%; min-height: 88px; resize: vertical; tab-size: 2; }
     .extra { display: flex; gap: 8px; }
     .extra input { flex: 1; min-width: 0; }
+    .stack { display: grid; gap: 8px; width: 100%; }
+    .note { color: var(--muted); font-size: 11px; }
 
     .count { flex: none; padding: 3px 9px; border-radius: 999px; font: 500 12px/18px -apple-system, system-ui, sans-serif;
       font-variant-numeric: tabular-nums; color: var(--accent); background: var(--accent-soft); }
@@ -434,10 +473,8 @@
     .meta { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 11px; }
     .chip { padding: 0 6px; border-radius: 5px; background: var(--faint); color: var(--fg); font-weight: 500; line-height: 18px; }
     .chip.hide, .chip.remove { color: var(--danger); background: var(--danger-soft); }
-    .chip.css, .chip.attr, .chip.text { color: var(--accent); background: var(--accent-soft); }
+    .chip.css, .chip.attr, .chip.text, .chip.js { color: var(--accent); background: var(--accent-soft); }
     .detail { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
-    .chip.media { font-family: ui-monospace, "SF Mono", Menlo, monospace; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .chip.media.off { opacity: 0.5; }
     .rule.off .s, .rule.off .meta { opacity: 0.45; }
     .empty { padding: 24px 16px 28px; text-align: center; color: var(--muted); }
     .empty b { display: block; color: var(--fg); font-weight: 600; margin-bottom: 4px; }
@@ -492,20 +529,11 @@
 
   // ---------- picker ----------
 
-  const ACTIONS = [["hide", "Hide"], ["remove", "Remove"], ["css", "Style"], ["attr", "Attribute"], ["text", "Text"]];
+  const CSS_HINT = "color: crimson;\n@media (max-width: 800px) { display: none }\n&:hover { opacity: 0.6 }";
+  const JS_HINT = "// el is the matched element\nel.querySelector('video')?.pause();\nel.addEventListener('click', () => el.remove());";
+  const ACTIONS = [["hide", "Hide"], ["remove", "Remove"], ["css", "Style"], ["attr", "Attribute"], ["text", "Text"], ["js", "Script"]];
   const SCOPES = [["site", "This site"], ["page", "This page"], ["*", "Everywhere"]];
-  const pick = { on: false, target: null, trail: [], extra: [], selector: "", similar: [], similarIndex: -1, action: "hide", scope: "site", when: "all" };
-  // Width presets use the window's width at the moment the bar opened.
-  const whenOptions = () => [["all", "Always"], ["max", "≤ " + innerWidth + "px"], ["min", "≥ " + innerWidth + "px"], ["custom", "Custom"]];
-  const mediaForPick = () => {
-    if (pick.when === "max") return "(max-width: " + pick.width + "px)";
-    if (pick.when === "min") return "(min-width: " + pick.width + "px)";
-    if (pick.when === "custom") {
-      const input = shadow && shadow.querySelector(".bar .media");
-      return input ? input.value.trim() : "";
-    }
-    return "";
-  };
+  const pick = { on: false, target: null, trail: [], extra: [], selector: "", similar: [], similarIndex: -1, action: "hide", scope: "site" };
 
   const place = (node, r) => {
     node.style.left = r.left + "px";
@@ -574,14 +602,10 @@
       '<button data-a="exact">Exact <kbd>E</kbd></button><button data-a="similar">Similar <kbd>S</kbd></button></div>' +
       '<div class="row"><span class="label">Do</span>' + seg("action", ACTIONS, pick.action) + "</div>" +
       '<div class="extra" hidden></div>' +
-      '<div class="row"><span class="label">When</span>' + seg("when", whenOptions(), pick.when) + "</div>" +
-      '<div class="extra when-extra"' + (pick.when === "custom" ? "" : " hidden") + '><input class="media" spellcheck="false" placeholder="(max-width: 768px) and (orientation: portrait), (prefers-color-scheme: dark)"></div>' +
       '<div class="row"><span class="label">Where</span>' + seg("scope", SCOPES, pick.scope) +
       '<span class="spacer"></span><button class="ghost" data-a="cancel">Cancel <kbd>esc</kbd></button>' +
       '<button class="primary" data-a="save">Save <kbd>↵</kbd></button></div>' +
       '<div class="hint"><span><kbd>⇧</kbd>click adds one</span><span><kbd>Z</kbd>hides now</span><span><kbd>⌥⇧Z</kbd>quits</span></div>');
-    pick.width = innerWidth;
-    bar.querySelector(".media").oninput = updatePreview;
     const sel = bar.querySelector(".sel");
     sel.value = pick.selector;
     sel.oninput = () => { pick.selector = sel.value.trim(); pick.similarIndex = -1; updatePreview(); };
@@ -599,20 +623,19 @@
     pick[group] = value;
     for (const b of $(".bar").querySelectorAll('[data-group="' + group + '"] button')) b.setAttribute("aria-pressed", String(b.dataset.v === value));
     if (group === "action") renderExtra(true);
-    if (group === "when") {
-      const ex = $(".bar .when-extra");
-      ex.hidden = value !== "custom";
-      if (value === "custom") ex.querySelector("input").focus();
-      updatePreview();
-    }
   };
 
   const renderExtra = (focus) => {
-    const ex = $(".bar .extra:not(.when-extra)");
-    ex.hidden = !["css", "attr", "text"].includes(pick.action);
-    if (pick.action === "css") ex.innerHTML = trusted('<textarea class="css" spellcheck="false" placeholder="color: crimson; max-width: 720px"></textarea>');
+    const ex = $(".bar .extra");
+    ex.hidden = !["css", "attr", "text", "js"].includes(pick.action);
+    if (pick.action === "css") ex.innerHTML = trusted('<textarea class="css" spellcheck="false" placeholder="' + html(CSS_HINT) + '"></textarea>');
     else if (pick.action === "attr") ex.innerHTML = trusted('<input class="attr" spellcheck="false" placeholder="Attribute, e.g. href"><input class="value" spellcheck="false" placeholder="Value (empty removes it)">');
     else if (pick.action === "text") ex.innerHTML = trusted('<input class="value" placeholder="Replacement text">');
+    else if (pick.action === "js")
+      ex.innerHTML = trusted(
+        '<div class="stack"><textarea class="js" spellcheck="false" placeholder="' + html(JS_HINT) + '"></textarea>' +
+        '<div class="row"><span class="note">Runs once on each match, and on matches added later. Can\'t be undone without a reload.</span>' +
+        '<span class="spacer"></span><button data-a="run">Run now</button></div></div>');
     else ex.textContent = "";
     ex.oninput = updatePreview;
     const first = ex.querySelector("input, textarea");
@@ -643,19 +666,17 @@
     clearPreview();
     const bar = shadow && shadow.querySelector(".bar");
     const field = (c) => (bar && bar.querySelector(c) ? bar.querySelector(c).value : "");
-    const media = mediaForPick();
-    if (pick.on && pick.selector && validSelector(pick.selector) && validMedia(media)) {
+    if (pick.on && pick.selector && validSelector(pick.selector)) {
       const els = [...document.querySelectorAll(pick.selector)].filter((e) => !e.closest("#zapper-host"));
       if (pick.action === "css" && field(".css").trim()) {
         preview.style = document.createElement("style");
         preview.style.id = "zapper-preview";
-        const rule = pick.selector + " { " + important(field(".css")) + " }";
-        preview.style.textContent = media ? "@media " + media + " { " + rule + " }" : rule;
+        preview.style.textContent = pick.selector + " { " + important(field(".css")) + " }";
         // After the saved rules, so the preview wins ties.
         (document.head || document.documentElement).appendChild(preview.style);
       }
       const name = field(".attr").trim();
-      if (pick.action === "attr" && name && mediaOn(media)) {
+      if (pick.action === "attr" && name) {
         for (const el of els) {
           const old = el.getAttribute(name);
           try {
@@ -667,7 +688,7 @@
           }
         }
       }
-      if (pick.action === "text" && field(".value") !== "" && mediaOn(media)) {
+      if (pick.action === "text" && field(".value") !== "") {
         for (const el of els) {
           if (!el.isConnected) continue; // replaced by an earlier match's text
           preview.texts.push([el, [...el.childNodes]]);
@@ -676,13 +697,6 @@
       }
     }
     drawMatches();
-    const c = bar && bar.querySelector(".count");
-    if (c && !validMedia(media)) {
-      c.textContent = "Invalid media query";
-      c.classList.add("bad");
-    } else if (c && media && !mediaOn(media) && !c.classList.contains("bad")) {
-      c.textContent += " · off at this size";
-    }
   };
 
   const retarget = (el) => {
@@ -715,7 +729,18 @@
     } else if (a === "zap") {
       setChoice("action", "hide");
       commit();
-    } else if (a === "save") commit();
+    } else if (a === "run") runNow();
+    else if (a === "save") commit();
+  };
+
+  const NO_PARSE = "The code didn't run. Check it for a syntax error (the console has details)";
+
+  const runNow = () => {
+    if (!validSelector(pick.selector)) return toast("That selector isn't valid");
+    const els = [...document.querySelectorAll(pick.selector)].filter((e) => !e.closest("#zapper-host"));
+    const out = runInPage(($(".bar .js").value || "").trim(), els);
+    if (!out) return toast(NO_PARSE);
+    toast(out.failed ? "Failed on " + out.failed + " of " + els.length + ": " + out.message : "Ran on " + plural(out.ran, "element"));
   };
 
   const commit = () => {
@@ -724,11 +749,7 @@
     if (!selector || !validSelector(selector)) return toast("That selector isn't valid");
     const action = pick.action;
     const scope = pick.scope === "*" ? "*" : pick.scope === "page" ? "page:" + pageKey() : "site:" + host();
-    const media = mediaForPick();
-    if (pick.when === "custom" && !media) return toast("Write a media query, or pick Always");
-    if (!validMedia(media)) return toast("That media query isn't valid");
     const rule = { id: uid(), scope, selector, action, enabled: true, created: new Date().toISOString(), from: location.href };
-    if (media) rule.media = media;
     if (action === "css") {
       rule.css = (bar.querySelector(".css").value || "").trim();
       if (!rule.css) return toast("Write some CSS first");
@@ -739,12 +760,18 @@
       if (!rule.attr) return toast("Name the attribute first");
     }
     if (action === "text") rule.value = bar.querySelector(".value").value;
+    if (action === "js") {
+      rule.code = (bar.querySelector(".js").value || "").trim();
+      if (!rule.code) return toast("Write some code first");
+      // Run against nothing: it only checks the code parses.
+      if (!runInPage(rule.code, [])) return toast(NO_PARSE);
+    }
     clearPreview();
     const n = count(selector);
     save([...load(), rule]);
     stopPicking();
     reapply();
-    const verb = { hide: "Hid", remove: "Removed", css: "Styled", attr: "Changed", text: "Rewrote" }[action];
+    const verb = { hide: "Hid", remove: "Removed", css: "Styled", attr: "Changed", text: "Rewrote", js: "Scripted" }[action];
     toast(verb + " " + plural(n, "element"), () => removeRule(rule.id));
   };
 
@@ -853,13 +880,10 @@
   // ---------- rules panel ----------
 
   let panelOpen = false;
-  const mediaLabel = (m) => {
-    const w = /^\((max|min)-width:\s*(\d+)px\)$/.exec(m || "");
-    return w ? (w[1] === "max" ? "≤ " : "≥ ") + w[2] + "px" : m;
-  };
   const scopeLabel = (s) => (s === "*" ? "Everywhere" : s.startsWith("site:") ? s.slice(5) : "This page");
   const actionLabel = Object.fromEntries(ACTIONS);
-  const detail = (r) => (r.action === "css" ? r.css : r.action === "attr" ? r.attr + "=" + (r.value || "∅") : r.action === "text" ? "“" + r.value + "”" : "");
+  const oneLine = (s) => String(s || "").replace(/\s+/g, " ").trim();
+  const detail = (r) => (r.action === "css" ? oneLine(r.css) : r.action === "attr" ? r.attr + "=" + (r.value || "∅") : r.action === "text" ? "“" + r.value + "”" : r.action === "js" ? oneLine(r.code) : "");
 
   const renderPanel = () => {
     const p = $(".panel");
@@ -880,7 +904,6 @@
                 '<button class="danger" data-a="del">Delete</button>' +
                 '<div class="meta"><span class="chip ' + r.action + '">' + actionLabel[r.action] + "</span>" +
                 (d ? '<span class="detail">' + html(d) + "</span>" : "") +
-                (r.media ? '<span class="chip media' + (mediaOn(r.media) ? "" : " off") + '" title="' + html(r.media) + '">' + html(mediaLabel(r.media)) + "</span>" : "") +
                 "<span>" + html(scopeLabel(r.scope)) + "</span><span>·</span><span>" + plural(n, "match") + "</span></div></div>";
             })
             .join("")

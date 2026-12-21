@@ -15,18 +15,28 @@ it on this page, this site or every site. Runs in Tampermonkey.
 | Z | Hide what's selected and save |
 | Enter / Esc | Save / quit |
 
-The bar's action menu has Hide, Remove, CSS, Attribute and Text, and its
-scope menu has This site, This page and Everywhere. Style, Attribute and Text
-preview on every match as you type, and Esc puts the page back.
+The bar's action row has Hide, Remove, Style, Attribute, Text and Script, and
+its scope row has This site, This page and Everywhere. Hide and Style rules
+are a single `<style>` injected at document-start, so nothing flashes; the
+others re-run as the page changes. Style, Attribute and Text preview on every
+match as you type, and Esc puts the page back.
 
-The When row limits a rule to a media query: Always, the window's current
-width or narrower (≤), current width or wider (≥), or Custom (any query, e.g.
-`(max-width: 768px)` or `(prefers-color-scheme: dark)`). Hide and Style rules
-are wrapped in `@media`, so they switch as the window resizes. Attribute and
-Text rules apply while the query matches and restore the original when it
-stops; Remove can't be undone until a reload. Hide and CSS rules are a
-single `<style>` injected at document-start, so nothing flashes; Remove,
-Attribute and Text re-run as the page changes.
+**Style** is CSS nested under the selector, so it can hold plain
+declarations, any number of `@media`/`@supports` blocks and nested selectors.
+Every declaration gets `!important`.
+
+```css
+color: crimson;
+@media (max-width: 800px) { display: none }
+@media (prefers-color-scheme: dark) { color: pink }
+&:hover { opacity: 0.6 }
+```
+
+**Script** is a function body run in the page itself (so page globals are
+there), once for each match and for matches added later, with the element as
+`el`. It goes in through `GM_addElement`, which gets past a site's CSP.
+**Run now** tries it without saving. Scripts can't be undone; disabling one
+stops it running on new elements, and a reload clears what it already did.
 
 Selectors skip generated class names (`css-1x2y3z`, `sc-…`, `GrFgy`) and
 prefer ids and `data-*`/`aria-*` attributes, because those survive a
