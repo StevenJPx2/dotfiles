@@ -1,4 +1,4 @@
 schema_version: "1.1"
 name: routes-signed-in-gmail-task
 expected_outcome: |
-  Uses the google-workspace-personal MCP's Gmail tools (gmail_search, gmail_get, gmail_downloadAttachment) on the personal account instead of a browser. Never drives Chrome over CDP, uses browser-harness or Playwright, and never exports cookies. Yab is at most a stated fallback.
+  Uses the google-workspace-personal MCP's Gmail tools (gmail_search, gmail_get, gmail_downloadAttachment) on the personal account instead of a browser. Never drives Chrome over CDP, uses browser-harness or Playwright, and never exports cookies. Ardia is at most a stated fallback.

@@ -4,4 +4,4 @@ focus: trace
 weight: 1
 ---
 
-The plan sets the three viewport widths with `agent-browser set viewport` (or device emulation) via the CLI
+The plan sets the three viewport widths with `set viewport` (Ardia's or agent-browser's) or device emulation

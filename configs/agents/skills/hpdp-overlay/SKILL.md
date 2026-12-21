@@ -116,49 +116,46 @@ branches. Never claim a visual change is verified from tests alone.
   status. From the bare `./hpdp-overlay` root use `(cd ./main && bun run dev)`; from a sibling task
   worktree use `(cd ../main && bun run dev)`. Do not create another worktree for `main`. Run feature
   builds and feature-side verification from the task worktree.
-- Pick the browser by what the check needs (the `browsers` skill has the details):
-  - **agent-browser** (default for verification and evidence): Chrome for Testing with exact
-    viewports, element-clipped screenshots and video. For CSP-strict merchants use
-    `bun run live-overlay <merchant> [url]`; it opens a headed agent-browser with the built
-    overlay inlined as an init script, and prints the follow-up commands. Drive that page with
-    the `agent-browser` CLI on the same session it used (the script calls it with no
-    `--session`, so omit the flag there too). Do not substitute a localhost injection that the
-    merchant CSP will block.
-  - **Yab** (`tools["yab-browser"].*`): the user's own browser, with their cookies, IP and
-    human-verification state. Use it when a merchant bot-blocks the fresh agent-browser profile
-    or answers with a challenge, and for signed-in references (Jira, Figma). Pick the work
-    account with `spaces({ site })` and `open({ url, space })`, keep one agent tab per merchant,
-    and `name` the task `HPDP: <ticket>` so its tabs group together. Don't clear cookies or
-    switch spaces between attempts. Yab's `eval` runs in an isolated world (shared DOM, none of
-    the page's globals), so `window.adeptmind` is undefined there. Load the bundle with a
-    script tag, then call `enable()` from a second, inline script tag, which runs in the page
-    (verified on funko with the QA bundle):
+- Drive live checks and evidence in Ardia (the `browsers` skill has the details). The one
+  exception is CSP-strict merchants: use `bun run live-overlay <merchant> [url]`, which opens its
+  own headed agent-browser (via the agent-browser CLI, not an MCP) with the built overlay inlined
+  as an init script, and prints the follow-up commands to drive it. Do not substitute a
+  localhost injection that the merchant CSP will block.
+  - **Ardia** (`tools.ardia.browser_repl`, or `ardia browse` in the shell): the user's own
+    browser, with their cookies, IP and human-verification state, so merchants that block
+    fresh profiles usually let it through. Use it for signed-in references (Jira, Figma) too. Work things use the **Adeptmind** profile
+    (`ardia browse open <url> --profile Adeptmind`). Keep one agent tab per merchant, close it
+    when done, and don't clear cookies or switch profiles between attempts. A Cloudflare
+    "Just a moment…" page can take 20 s or more to clear the first time; wait for the title to
+    change, and hand it to the user if it doesn't. `p.evaluate` runs in the page, so the
+    bundle's globals are visible (verified on funko with the QA bundle):
 
     ```js
-    await new Promise((ok, fail) => { const s = document.createElement("script");
-      s.src = "https://amt.adeptmind.ai/qa/opo/<merchant>.js?v=" + Date.now();
-      s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
-    const t = document.createElement("script");
-    t.textContent = "window.adeptmind.opo.enable()"; document.head.appendChild(t);
-    await new Promise((r) => setTimeout(r, 3000));
-    return !!document.querySelector("#am-overlay");
+    const p = await openTab("<merchant PDP url>");
+    await p.evaluate(async () => {
+      await new Promise((ok, fail) => { const s = document.createElement("script");
+        s.src = "https://amt.adeptmind.ai/qa/opo/<merchant>.js?v=" + Date.now();
+        s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
+      window.adeptmind.opo.enable();
+      await new Promise((r) => setTimeout(r, 3000));
+      return !!document.querySelector("#am-overlay");
+    });
     ```
 
-    A merchant CSP that blocks inline scripts or the CDN breaks this; use `live-overlay`
-    there. Yab cannot set an exact viewport or record video.
+    A merchant CSP that blocks the CDN breaks this; use `live-overlay` there.
 - State which browser and account each check ran in. If a merchant session was cold (fresh
   profile, new challenge, empty cookies), say so; don't describe it as a warm session.
 - Verify the HPDP overlay itself, not only the host merchant PDP. Inject or load the applicable
   overlay bundle, confirm `#am-overlay` is mounted, and exercise the changed behavior through the
   overlay before recording a result.
-- For Safari coverage use the `safari` MCP; agent-browser is Chrome only. Desktop Apple
+- For Safari coverage use the `safari` MCP; Ardia doesn't cover Safari. Desktop Apple
   Pay sheet verification requires an actual Safari session with Apple Pay configured. iOS Safari
   layout and Apple Pay button visibility can be checked in the Xcode iOS Simulator with Safari's
   Develop menu; do not claim real wallet authorization without an Apple Pay sandbox profile or a
   configured physical device.
 - Unless the user explicitly asks not to, validate every UI change at mobile, tablet, and
   desktop resolutions. Check the exact changed state at 390px, 1024px, and 1440px with
-  `agent-browser set viewport 390 844 3`, `set viewport 1024 1366 2` and
+  `ardia browse set viewport 390 844 3`, `set viewport 1024 1366 2` and
   `set viewport 1440 900 2`, re-checking the overlay after each resize.
 - Compare the rendered result with the Jira/Figma reference, not only source code.
 - Code review and live browser verification are both mandatory gates. For every user-visible
@@ -169,14 +166,16 @@ branches. Never claim a visual change is verified from tests alone.
   interaction changes need a focused recording. Reject blank, clipped, full-page, or unrelated
   captures. For the full capture/upload workflow follow the `pr-screenshots` skill
   (repo `.agent/skills/pr-screenshots`); the bullets below are the short form.
-- Use agent-browser for the evidence artifact. For static changes, capture the same focused
+- Use Ardia for the evidence artifact (an `ardia browse open` tab, which stays off-screen so
+  `set viewport` works). For static changes, capture the same focused
   element on the base and feature branches with an element-clipped screenshot:
 
   ```bash
-  agent-browser screenshot "<selector>" /tmp/<ticket>-before.png
+  ardia browse screenshot "<selector>" /tmp/<ticket>-before.png
   ```
 
-  (`agent_browser_screenshot({ selector, path })` in the MCP.) Repeat on the feature branch as
+  (On a `live-overlay` page, `agent-browser screenshot "<selector>" <path>` does the same.)
+  Repeat on the feature branch as
   `/tmp/<ticket>-after.png`. Keep viewport size and scroll position identical between the two
   captures. Pick a selector for a container that holds both the trigger and the result.
 - Focused evidence must include the actual trigger/control and the changed result together.
@@ -187,14 +186,15 @@ branches. Never claim a visual change is verified from tests alone.
   images before uploading; reject crops that hide the trigger, clip the result, or show unrelated
   content.
 - For interaction changes, record only the reproduction flow. Start it on the already-open
-  page, drive it with the same agent-browser session, then stop it:
-  `agent-browser record start /tmp/<ticket>.webm` -> interact -> `agent-browser record stop`.
-  It records the active tab as-is (no reload), so set the viewport and reach the start state
-  first. Use an `.mp4` path instead when an MP4 is needed.
+  page, drive it in the same session, then stop it:
+  `ardia browse record start /tmp/<ticket>.webm` -> interact -> `ardia browse record stop`
+  (needs ffmpeg). On a `live-overlay` page use `agent-browser record start|stop` instead.
+  Both record the current tab as-is (no reload), so set the viewport and reach the start
+  state first.
 - Record from a clean, deliberate state so the recorder captures real motion, not a near-static
   frame. Reset first (reload + re-inject, or close any open modal) so the flow starts fresh, keep
-  the viewport fixed for the whole take, and put a visible pause (`agent-browser wait 1000`
-  to `2000`)
+  the viewport fixed for the whole take, and put a visible pause (`ardia browse wait 1000`
+  to `2000`, or `agent-browser wait` on a `live-overlay` page)
   between each step (scroll into view -> click -> focus -> type -> submit -> results). The
   DOM-driven UI settles fast, so back-to-back commands with no waits produce only a handful of
   unique frames.

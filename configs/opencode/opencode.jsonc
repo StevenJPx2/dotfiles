@@ -50,20 +50,9 @@
         "type": "local",
         "command": ["npx", "-y", "safari-mcp@2.15.11"],
       },
-      "yab-browser": {
-        "type": "local",
-        "command": ["/Applications/yab.app/Contents/MacOS/yab", "mcp"],
-      },
       "context7": {
         "type": "local",
         "command": ["npx", "-y", "@upstash/context7-mcp@latest"],
-      },
-      "agent-browser": {
-        "type": "local",
-        "command": ["agent-browser", "mcp"],
-        "environment": {
-          "AGENT_BROWSER_SESSION": "opencode",
-        },
       },
       "iMCP": {
         "type": "local",
@@ -99,11 +88,6 @@
       "tampermonkey": {
         "type": "local",
         "command": ["npx", "-y", "tampermonkey-mcp@latest"],
-      },
-      "cloudflare": {
-        "type": "remote",
-        "url": "https://mcp.cloudflare.com/mcp",
-        "oauth": {},
       },
       "google-workspace-personal": {
         "type": "local",

@@ -23,7 +23,7 @@ substitute.
 | A known, exact command in a scriptable app (Music, Finder, Mail, Notes, Safari) | `osascript` |
 | Tile, move, focus or send windows to a space | `yabai -m` (it owns the layout) |
 | Any other native or Electron app UI: buttons, fields, menus, sheets, alerts, menu bar, Notification Center, app screenshots | `agent-desktop` CLI |
-| Web pages, even inside Yab or Safari windows | the `browsers` skill |
+| Web pages, even inside Ardia or Safari windows | the `browsers` skill |
 
 ## agent-desktop
 
