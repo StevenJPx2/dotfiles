@@ -17,7 +17,14 @@ it on this page, this site or every site. Runs in Tampermonkey.
 
 The bar's action menu has Hide, Remove, CSS, Attribute and Text, and its
 scope menu has This site, This page and Everywhere. Style, Attribute and Text
-preview on every match as you type, and Esc puts the page back. Hide and CSS rules are a
+preview on every match as you type, and Esc puts the page back.
+
+The When row limits a rule to a media query: Always, the window's current
+width or narrower (≤), current width or wider (≥), or Custom (any query, e.g.
+`(max-width: 768px)` or `(prefers-color-scheme: dark)`). Hide and Style rules
+are wrapped in `@media`, so they switch as the window resizes. Attribute and
+Text rules apply while the query matches and restore the original when it
+stops; Remove can't be undone until a reload. Hide and CSS rules are a
 single `<style>` injected at document-start, so nothing flashes; Remove,
 Attribute and Text re-run as the page changes.
 

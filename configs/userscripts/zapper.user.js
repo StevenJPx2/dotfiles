@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zapper
 // @namespace    https://stjhn.xyz/userscripts
-// @version      0.3.1
+// @version      0.4.2
 // @description  Pick an element, or every element like it, then hide, restyle or edit it on this page, this site or everywhere.
 // @match        *://*/*
 // @run-at       document-start
@@ -54,6 +54,28 @@
     }
   };
 
+  // Broken syntax serializes as "not all". A misspelt feature like (max-wdth: 3px) parses but
+  // is unknown, so neither it nor its negation matches; a real query always matches one of them.
+  const validMedia = (m) =>
+    !m ||
+    (window.matchMedia(m).media !== "not all" &&
+      m.split(",").every((part) => {
+        const p = part.trim();
+        if (window.matchMedia(p).matches) return true;
+        if (/^not\b/i.test(p)) return true;
+        return window.matchMedia(p.startsWith("(") ? "not all and " + p : "not " + p).matches;
+      }));
+  const mediaOn = (m) => !m || window.matchMedia(m).matches;
+
+  // Rules may carry a media query; the browser re-evaluates wrapped CSS on resize, and
+  // listeners re-run the DOM rules.
+  const watchedMedia = new Set();
+  const watchMedia = (m) => {
+    if (!m || watchedMedia.has(m) || !validMedia(m)) return;
+    watchedMedia.add(m);
+    window.matchMedia(m).addEventListener("change", () => reapply());
+  };
+
   const important = (css) =>
     css
       .split(";")
@@ -69,37 +91,76 @@
 
   const cssFor = (rules) =>
     rules
-      .filter((r) => validSelector(r.selector))
+      .filter((r) => validSelector(r.selector) && validMedia(r.media))
       .map((r) => {
-        if (r.action === "hide") return r.selector + " { display: none !important; }";
-        if (r.action === "css") return r.selector + " { " + important(r.css || "") + " }";
-        return "";
+        let css = "";
+        if (r.action === "hide") css = r.selector + " { display: none !important; }";
+        if (r.action === "css") css = r.selector + " { " + important(r.css || "") + " }";
+        return css && r.media ? "@media " + r.media + " { " + css + " }" : css;
       })
       .filter(Boolean)
       .join("\n");
 
   const applyStyle = () => {
-    if (!style) {
-      style = document.createElement("style");
-      style.id = STYLE_ID;
-    }
-    style.textContent = cssFor(active());
+    const css = cssFor(active());
     const root = document.head || document.documentElement;
-    if (root && style.parentNode !== root) root.appendChild(style);
+    if (!root) return;
+    if (style && style.textContent === css) {
+      if (style.parentNode !== root) root.appendChild(style);
+      return;
+    }
+    // A fresh <style>, not new text in the old one: Dark Reader keeps serving its copy of
+    // a <style> whose text is rewritten in place.
+    const next = document.createElement("style");
+    next.id = STYLE_ID;
+    next.textContent = css;
+    if (style) style.remove();
+    style = next;
+    root.appendChild(style);
+  };
+
+  // What each Attribute or Text rule replaced, keyed by the rule's content, so a rule that
+  // stops applying (disabled, deleted, edited, or its media query no longer matching) can put
+  // the page back. Removed elements can't come back until a reload.
+  const touched = new Map();
+  const ruleKey = (r) => JSON.stringify([r.id, r.selector, r.action, r.attr, r.value, r.media]);
+
+  const restore = (key) => {
+    for (const t of touched.get(key).changes.reverse()) {
+      if (t.text) t.el.replaceChildren(...t.text);
+      else if (t.old === null) t.el.removeAttribute(t.name);
+      else t.el.setAttribute(t.name, t.old);
+    }
+    touched.delete(key);
   };
 
   const applyDom = () => {
+    const live = new Set();
     for (const r of active()) {
       if (!["remove", "attr", "text"].includes(r.action) || !validSelector(r.selector)) continue;
+      watchMedia(r.media);
+      if (!validMedia(r.media) || !mediaOn(r.media)) continue;
+      const key = ruleKey(r);
+      live.add(key);
+      if (!touched.has(key)) touched.set(key, { seen: new WeakSet(), changes: [] });
+      const t = touched.get(key);
       for (const el of document.querySelectorAll(r.selector)) {
         if (el.closest("#zapper-host")) continue;
-        if (r.action === "remove") el.remove();
-        else if (r.action === "attr") {
+        if (r.action === "remove") {
+          el.remove();
+          continue;
+        }
+        if (!t.seen.has(el)) {
+          t.seen.add(el);
+          t.changes.push(r.action === "text" ? { el, text: [...el.childNodes] } : { el, name: r.attr, old: el.getAttribute(r.attr) });
+        }
+        if (r.action === "attr") {
           if (r.value == null || r.value === "") el.removeAttribute(r.attr);
           else if (el.getAttribute(r.attr) !== r.value) el.setAttribute(r.attr, r.value);
-        } else if (r.action === "text" && el.textContent !== r.value) el.textContent = r.value;
+        } else if (el.textContent !== r.value) el.textContent = r.value;
       }
     }
+    for (const key of [...touched.keys()]) if (!live.has(key)) restore(key);
   };
 
   let queued = false;
@@ -375,6 +436,8 @@
     .chip.hide, .chip.remove { color: var(--danger); background: var(--danger-soft); }
     .chip.css, .chip.attr, .chip.text { color: var(--accent); background: var(--accent-soft); }
     .detail { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+    .chip.media { font-family: ui-monospace, "SF Mono", Menlo, monospace; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chip.media.off { opacity: 0.5; }
     .rule.off .s, .rule.off .meta { opacity: 0.45; }
     .empty { padding: 24px 16px 28px; text-align: center; color: var(--muted); }
     .empty b { display: block; color: var(--fg); font-weight: 600; margin-bottom: 4px; }
@@ -431,7 +494,18 @@
 
   const ACTIONS = [["hide", "Hide"], ["remove", "Remove"], ["css", "Style"], ["attr", "Attribute"], ["text", "Text"]];
   const SCOPES = [["site", "This site"], ["page", "This page"], ["*", "Everywhere"]];
-  const pick = { on: false, target: null, trail: [], extra: [], selector: "", similar: [], similarIndex: -1, action: "hide", scope: "site" };
+  const pick = { on: false, target: null, trail: [], extra: [], selector: "", similar: [], similarIndex: -1, action: "hide", scope: "site", when: "all" };
+  // Width presets use the window's width at the moment the bar opened.
+  const whenOptions = () => [["all", "Always"], ["max", "≤ " + innerWidth + "px"], ["min", "≥ " + innerWidth + "px"], ["custom", "Custom"]];
+  const mediaForPick = () => {
+    if (pick.when === "max") return "(max-width: " + pick.width + "px)";
+    if (pick.when === "min") return "(min-width: " + pick.width + "px)";
+    if (pick.when === "custom") {
+      const input = shadow && shadow.querySelector(".bar .media");
+      return input ? input.value.trim() : "";
+    }
+    return "";
+  };
 
   const place = (node, r) => {
     node.style.left = r.left + "px";
@@ -500,10 +574,14 @@
       '<button data-a="exact">Exact <kbd>E</kbd></button><button data-a="similar">Similar <kbd>S</kbd></button></div>' +
       '<div class="row"><span class="label">Do</span>' + seg("action", ACTIONS, pick.action) + "</div>" +
       '<div class="extra" hidden></div>' +
+      '<div class="row"><span class="label">When</span>' + seg("when", whenOptions(), pick.when) + "</div>" +
+      '<div class="extra when-extra"' + (pick.when === "custom" ? "" : " hidden") + '><input class="media" spellcheck="false" placeholder="(max-width: 768px) and (orientation: portrait), (prefers-color-scheme: dark)"></div>' +
       '<div class="row"><span class="label">Where</span>' + seg("scope", SCOPES, pick.scope) +
       '<span class="spacer"></span><button class="ghost" data-a="cancel">Cancel <kbd>esc</kbd></button>' +
       '<button class="primary" data-a="save">Save <kbd>↵</kbd></button></div>' +
       '<div class="hint"><span><kbd>⇧</kbd>click adds one</span><span><kbd>Z</kbd>hides now</span><span><kbd>⌥⇧Z</kbd>quits</span></div>');
+    pick.width = innerWidth;
+    bar.querySelector(".media").oninput = updatePreview;
     const sel = bar.querySelector(".sel");
     sel.value = pick.selector;
     sel.oninput = () => { pick.selector = sel.value.trim(); pick.similarIndex = -1; updatePreview(); };
@@ -521,10 +599,16 @@
     pick[group] = value;
     for (const b of $(".bar").querySelectorAll('[data-group="' + group + '"] button')) b.setAttribute("aria-pressed", String(b.dataset.v === value));
     if (group === "action") renderExtra(true);
+    if (group === "when") {
+      const ex = $(".bar .when-extra");
+      ex.hidden = value !== "custom";
+      if (value === "custom") ex.querySelector("input").focus();
+      updatePreview();
+    }
   };
 
   const renderExtra = (focus) => {
-    const ex = $(".bar .extra");
+    const ex = $(".bar .extra:not(.when-extra)");
     ex.hidden = !["css", "attr", "text"].includes(pick.action);
     if (pick.action === "css") ex.innerHTML = trusted('<textarea class="css" spellcheck="false" placeholder="color: crimson; max-width: 720px"></textarea>');
     else if (pick.action === "attr") ex.innerHTML = trusted('<input class="attr" spellcheck="false" placeholder="Attribute, e.g. href"><input class="value" spellcheck="false" placeholder="Value (empty removes it)">');
@@ -559,17 +643,19 @@
     clearPreview();
     const bar = shadow && shadow.querySelector(".bar");
     const field = (c) => (bar && bar.querySelector(c) ? bar.querySelector(c).value : "");
-    if (pick.on && pick.selector && validSelector(pick.selector)) {
+    const media = mediaForPick();
+    if (pick.on && pick.selector && validSelector(pick.selector) && validMedia(media)) {
       const els = [...document.querySelectorAll(pick.selector)].filter((e) => !e.closest("#zapper-host"));
       if (pick.action === "css" && field(".css").trim()) {
         preview.style = document.createElement("style");
         preview.style.id = "zapper-preview";
-        preview.style.textContent = pick.selector + " { " + important(field(".css")) + " }";
+        const rule = pick.selector + " { " + important(field(".css")) + " }";
+        preview.style.textContent = media ? "@media " + media + " { " + rule + " }" : rule;
         // After the saved rules, so the preview wins ties.
         (document.head || document.documentElement).appendChild(preview.style);
       }
       const name = field(".attr").trim();
-      if (pick.action === "attr" && name) {
+      if (pick.action === "attr" && name && mediaOn(media)) {
         for (const el of els) {
           const old = el.getAttribute(name);
           try {
@@ -581,7 +667,7 @@
           }
         }
       }
-      if (pick.action === "text" && field(".value") !== "") {
+      if (pick.action === "text" && field(".value") !== "" && mediaOn(media)) {
         for (const el of els) {
           if (!el.isConnected) continue; // replaced by an earlier match's text
           preview.texts.push([el, [...el.childNodes]]);
@@ -590,6 +676,13 @@
       }
     }
     drawMatches();
+    const c = bar && bar.querySelector(".count");
+    if (c && !validMedia(media)) {
+      c.textContent = "Invalid media query";
+      c.classList.add("bad");
+    } else if (c && media && !mediaOn(media) && !c.classList.contains("bad")) {
+      c.textContent += " · off at this size";
+    }
   };
 
   const retarget = (el) => {
@@ -631,7 +724,11 @@
     if (!selector || !validSelector(selector)) return toast("That selector isn't valid");
     const action = pick.action;
     const scope = pick.scope === "*" ? "*" : pick.scope === "page" ? "page:" + pageKey() : "site:" + host();
+    const media = mediaForPick();
+    if (pick.when === "custom" && !media) return toast("Write a media query, or pick Always");
+    if (!validMedia(media)) return toast("That media query isn't valid");
     const rule = { id: uid(), scope, selector, action, enabled: true, created: new Date().toISOString(), from: location.href };
+    if (media) rule.media = media;
     if (action === "css") {
       rule.css = (bar.querySelector(".css").value || "").trim();
       if (!rule.css) return toast("Write some CSS first");
@@ -756,6 +853,10 @@
   // ---------- rules panel ----------
 
   let panelOpen = false;
+  const mediaLabel = (m) => {
+    const w = /^\((max|min)-width:\s*(\d+)px\)$/.exec(m || "");
+    return w ? (w[1] === "max" ? "≤ " : "≥ ") + w[2] + "px" : m;
+  };
   const scopeLabel = (s) => (s === "*" ? "Everywhere" : s.startsWith("site:") ? s.slice(5) : "This page");
   const actionLabel = Object.fromEntries(ACTIONS);
   const detail = (r) => (r.action === "css" ? r.css : r.action === "attr" ? r.attr + "=" + (r.value || "∅") : r.action === "text" ? "“" + r.value + "”" : "");
@@ -779,6 +880,7 @@
                 '<button class="danger" data-a="del">Delete</button>' +
                 '<div class="meta"><span class="chip ' + r.action + '">' + actionLabel[r.action] + "</span>" +
                 (d ? '<span class="detail">' + html(d) + "</span>" : "") +
+                (r.media ? '<span class="chip media' + (mediaOn(r.media) ? "" : " off") + '" title="' + html(r.media) + '">' + html(mediaLabel(r.media)) + "</span>" : "") +
                 "<span>" + html(scopeLabel(r.scope)) + "</span><span>·</span><span>" + plural(n, "match") + "</span></div></div>";
             })
             .join("")
