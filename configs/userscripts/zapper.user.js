@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zapper
 // @namespace    https://stjhn.xyz/userscripts
-// @version      0.2.2
+// @version      0.2.3
 // @description  Pick an element, or every element like it, then hide, restyle or edit it on this page, this site or everywhere.
 // @match        *://*/*
 // @run-at       document-start
@@ -227,6 +227,17 @@
 
   // ---------- UI shell ----------
 
+  // Sites like YouTube enforce Trusted Types, which rejects plain strings assigned to innerHTML.
+  // Every string here is built by this script, with page text escaped through html().
+  const policy = (() => {
+    try {
+      return window.trustedTypes ? trustedTypes.createPolicy("zapper", { createHTML: (s) => s }) : null;
+    } catch {
+      return null;
+    }
+  })();
+  const trusted = (s) => (policy ? policy.createHTML(s) : s);
+
   let hostEl, shadow;
   const ui = () => {
     if (shadow) return shadow;
@@ -234,10 +245,10 @@
     hostEl.id = "zapper-host";
     hostEl.style.cssText = "all: initial; position: fixed; inset: 0; pointer-events: none; z-index: 2147483647;";
     shadow = hostEl.attachShadow({ mode: "open" });
-    shadow.innerHTML =
+    shadow.innerHTML = trusted(
       "<style>" + UI_CSS + "</style>" +
       '<div class="boxes"></div><div class="hover"><span class="tag"></span></div>' +
-      '<div class="bar card" hidden></div><div class="panel card" hidden></div><div class="toast" hidden></div>';
+      '<div class="bar card" hidden></div><div class="panel card" hidden></div><div class="toast" hidden></div>');
     (document.body || document.documentElement).appendChild(hostEl);
     return shadow;
   };
@@ -404,7 +415,7 @@
     clearTimeout(toast.timer);
     clearTimeout(toast.closing);
     t.classList.remove("out");
-    t.innerHTML = "<span>" + html(msg) + "</span>" + (undo ? "<button>Undo</button>" : "");
+    t.innerHTML = trusted("<span>" + html(msg) + "</span>" + (undo ? "<button>Undo</button>" : ""));
     t.hidden = false;
     const close = () => {
       t.classList.add("out");
@@ -481,7 +492,7 @@
   const showBar = () => {
     const bar = $(".bar");
     bar.hidden = false;
-    bar.innerHTML =
+    bar.innerHTML = trusted(
       '<div class="row"><input class="sel" spellcheck="false" autocomplete="off" aria-label="Selector"><span class="count"></span></div>' +
       '<div class="row">' +
       '<button data-a="up">Parent <kbd>↑</kbd></button><button data-a="down">Child <kbd>↓</kbd></button>' +
@@ -492,7 +503,7 @@
       '<div class="row"><span class="label">Where</span>' + seg("scope", SCOPES, pick.scope) +
       '<span class="spacer"></span><button class="ghost" data-a="cancel">Cancel <kbd>esc</kbd></button>' +
       '<button class="primary" data-a="save">Save <kbd>↵</kbd></button></div>' +
-      '<div class="hint"><span><kbd>⇧</kbd>click adds one</span><span><kbd>Z</kbd>hides now</span><span><kbd>⌥⇧Z</kbd>quits</span></div>';
+      '<div class="hint"><span><kbd>⇧</kbd>click adds one</span><span><kbd>Z</kbd>hides now</span><span><kbd>⌥⇧Z</kbd>quits</span></div>');
     const sel = bar.querySelector(".sel");
     sel.value = pick.selector;
     sel.oninput = () => { pick.selector = sel.value.trim(); pick.similarIndex = -1; drawMatches(); };
@@ -515,9 +526,9 @@
   const renderExtra = (focus) => {
     const ex = $(".bar .extra");
     ex.hidden = !["css", "attr", "text"].includes(pick.action);
-    if (pick.action === "css") ex.innerHTML = '<textarea class="css" spellcheck="false" placeholder="color: crimson; max-width: 720px"></textarea>';
-    else if (pick.action === "attr") ex.innerHTML = '<input class="attr" spellcheck="false" placeholder="Attribute, e.g. href"><input class="value" spellcheck="false" placeholder="Value (empty removes it)">';
-    else if (pick.action === "text") ex.innerHTML = '<input class="value" placeholder="Replacement text">';
+    if (pick.action === "css") ex.innerHTML = trusted('<textarea class="css" spellcheck="false" placeholder="color: crimson; max-width: 720px"></textarea>');
+    else if (pick.action === "attr") ex.innerHTML = trusted('<input class="attr" spellcheck="false" placeholder="Attribute, e.g. href"><input class="value" spellcheck="false" placeholder="Value (empty removes it)">');
+    else if (pick.action === "text") ex.innerHTML = trusted('<input class="value" placeholder="Replacement text">');
     else ex.textContent = "";
     const first = ex.querySelector("input, textarea");
     if (first && focus) first.focus();
@@ -604,7 +615,7 @@
     place(h, r);
     h.style.display = "block";
     const tag = h.querySelector(".tag");
-    tag.innerHTML = describe(el);
+    tag.innerHTML = trusted(describe(el));
     tag.classList.toggle("below", r.top < 28);
   };
 
@@ -693,7 +704,7 @@
     const p = $(".panel");
     const all = load();
     const here = all.filter((r) => inScope(r.scope));
-    p.innerHTML =
+    p.innerHTML = trusted(
       '<div class="head"><span class="title">Zapper</span><span class="sub">' + here.length + " here · " + all.length + " total</span>" +
       '<span class="spacer"></span><button class="primary" data-a="pick">Pick <kbd>⌥⇧Z</kbd></button>' +
       '<button class="ghost" data-a="close" aria-label="Close">✕</button></div>' +
@@ -712,7 +723,7 @@
             })
             .join("")
         : '<div class="empty"><b>No rules on this page</b>Press <kbd>⌥⇧Z</kbd> and click something to start.</div>') +
-      '<div class="foot"><button class="ghost" data-a="export">Export</button><button class="ghost" data-a="import">Import</button></div>';
+      '<div class="foot"><button class="ghost" data-a="export">Export</button><button class="ghost" data-a="import">Import</button></div>');
     p.onclick = (e) => {
       const btn = e.target.closest("button");
       if (!btn) return;
@@ -753,7 +764,8 @@
   };
   const closePanel = () => {
     panelOpen = false;
-    if (shadow) $(".panel").hidden = true;
+    const p = shadow && shadow.querySelector(".panel");
+    if (p) p.hidden = true;
   };
 
   // ---------- import / export ----------
