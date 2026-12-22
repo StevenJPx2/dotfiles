@@ -20,7 +20,7 @@ export default {
   ],
   then: {
     delivery: "resume",
-    text: "Chauffeur: Show the user that preview beside the conversation. Open it in OpenCode's terminal panel with Code Mode's `tools.tui.write_terminal({ text: \"terminal-browser open <url-or-html-path>\\n\" })`, then tell them it's open there. terminal-browser has none of their logins, so skip pages that need signing in.",
+    text: "Chauffeur: Show the user that preview beside the conversation. Run `terminal-browser open <url-or-html-path> --split right --size 0.45` from the shell tool; it splits the tmux pane OpenCode runs in. Don't type it into OpenCode's own terminal panel: the page doesn't render there. Then tell them it's open on the right. terminal-browser has none of their logins, so skip pages that need signing in.",
     skill: "terminal-browser",
   },
   cooldown_seconds: 300,
