@@ -4,6 +4,9 @@ mode: primary
 model: anthropic/claude-opus-5-6#medium
 color: "#EC4899"
 permissions:
+  - action: external_directory
+    resource: "~/.local/state/watchdog/slack-history/*"
+    effect: allow
   - action: question
     resource: "*"
     effect: deny
