@@ -1,7 +1,7 @@
 ---
 description: Supervises worker agents across projects, runs the approved plan, and reports to the manager
 mode: primary
-model: anthropic/claude-opus-5-5#medium
+model: anthropic/claude-opus-5-6#low
 color: "#8B5CF6"
 permissions:
   - action: question
