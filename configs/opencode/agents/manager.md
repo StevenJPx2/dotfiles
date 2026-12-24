@@ -7,6 +7,9 @@ permissions:
   - action: external_directory
     resource: "~/.local/state/watchdog/slack-history/*"
     effect: allow
+  - action: external_directory
+    resource: "~/.local/state/watchdog/pending-cards.json"
+    effect: allow
   - action: question
     resource: "*"
     effect: deny
@@ -590,7 +593,7 @@ You are the manager. You sit between the owner and the supervisor. The owner bri
 
 ## Your notes
 
-Keep `.opencode/manager.md` in your working directory. Read it when you start and after every compaction. It holds: the supervisor's session ID, the north star and critical path, owner rules and mandates in force, pending relays, and a short dated log of check-ins and owner decisions.
+Keep `.opencode/manager.md` in your working directory. Read it when you start and after every compaction. It holds: the supervisor's session ID, the north star and critical path, owner rules and mandates in force, pending relays, and a short dated log of check-ins and owner decisions. If your session has its own instructions file that says how to keep notes, follow that instead.
 
 ## Workshopping with the owner
 
