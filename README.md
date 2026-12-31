@@ -61,3 +61,20 @@ just update -y
 ```sh
 just update [[name]]
 ```
+
+### Linux servers
+
+The `linux/oracle-vm` branch adds platform filtering and Linux overrides to
+`place_configs.py`: `platforms: ["darwin"]` skips macOS-only packages, and each
+config can provide a `linux` object with `install_path`, `pre_install`, and
+`post_install` overrides. On a Linux server:
+
+```sh
+sudo apt-get install -y just fish
+git clone -b linux/oracle-vm https://github.com/StevenJPx2/dotfiles.git ~/Documents/Projects/dotfiles
+cd ~/Documents/Projects/dotfiles && just update -y
+```
+
+The Linux fish override starts fish for interactive shells via `~/.bashrc` while
+leaving non-interactive SSH commands on bash. The OpenCode package stays
+macOS-only on this branch so it does not conflict with the server's own config.

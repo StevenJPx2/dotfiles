@@ -1,5 +1,7 @@
 {
   "install_path": "~/.config/fish",
   "post_install": "exec fish",
-  "linux": { "post_install": "" }
+  "linux": {
+    "post_install": "grep -q 'exec fish' ~/.bashrc 2>/dev/null || printf '\\n# dotfiles: interactive shells use fish\\nif [[ $- == *i* ]] && command -v fish >/dev/null 2>&1; then exec fish; fi\\n' >> ~/.bashrc"
+  }
 }
