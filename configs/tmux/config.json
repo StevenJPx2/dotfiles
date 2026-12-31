@@ -1,5 +1,5 @@
 {
   "pre_install": "[ -d ~/.tmux/plugins/tpm ] && : || { git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm; }",
   "install_path": "~/.config/tmux",
-  "post_install": "tmux source ~/.config/tmux/tmux.conf"
+  "post_install": "command -v tmux >/dev/null 2>&1 && tmux source ~/.config/tmux/tmux.conf || true"
 }

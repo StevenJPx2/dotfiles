@@ -1,1 +1,1 @@
-{ "install_path": "~/Library/Application Support/lazygit" }
+{ "install_path": "~/Library/Application Support/lazygit", "linux": { "install_path": "~/.config/lazygit" } }

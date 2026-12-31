@@ -1,4 +1,5 @@
 {
   "install_path": "~/.config/skhd",
+  "platforms": ["darwin"],
   "post_install": "skhd --install-service & skhd --restart-service"
 }

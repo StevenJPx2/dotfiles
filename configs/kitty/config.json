@@ -1,3 +1,4 @@
 {
-  "install_path": "~/.config/kitty"
+  "install_path": "~/.config/kitty",
+  "platforms": ["darwin"]
 }

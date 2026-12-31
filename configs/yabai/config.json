@@ -1,4 +1,5 @@
 {
   "install_path": "~/.config/yabai",
+  "platforms": ["darwin"],
   "post_install": "yabai --restart-service"
 }

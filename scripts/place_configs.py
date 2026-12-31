@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -43,16 +44,22 @@ def main():
             continue
 
         config: ConfigDict = json.loads(config_json.read_text())
-        install_path = config.get("install_path")
-        pre_install_command = config.get("pre_install")
-        post_install_command = config.get("post_install")
+        platform_name = "darwin" if sys.platform == "darwin" else "linux" if sys.platform.startswith("linux") else sys.platform
+        platforms = config.get("platforms")
+        if platforms is not None and platform_name not in platforms:
+            continue
+
+        platform_config = config.get(platform_name, {})
+        install_path = platform_config.get("install_path", config.get("install_path"))
+        pre_install_command = platform_config.get("pre_install", config.get("pre_install"))
+        post_install_command = platform_config.get("post_install", config.get("post_install"))
 
         if install_path is None:
             raise ValueError(f"'install_path' not found in {config_json}")
 
-        if pre_install_command is not None:
+        if pre_install_command:
             print("running", pre_install_command)
-            subprocess.run(pre_install_command, shell=True)
+            subprocess.run(pre_install_command, shell=True, check=True)
 
         install_path = Path(install_path).expanduser().resolve()
 
@@ -104,9 +111,9 @@ def main():
                     dst_path.with_name(dst_path.name.replace("dot_", ".")),
                 )
 
-        if post_install_command is not None:
+        if post_install_command:
             print("running", post_install_command)
-            subprocess.run(post_install_command, shell=True)
+            subprocess.run(post_install_command, shell=True, check=True)
 
 
 if __name__ == "__main__":

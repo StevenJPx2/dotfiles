@@ -1,4 +1,4 @@
 {
   "install_path": "~/.config/chauffeur",
-  "post_install": "ln -sfn ~/Documents/Projects/chauffeur/skills ~/.config/chauffeur/skills"
+  "post_install": "if [ -d ~/Documents/Projects/chauffeur/skills ]; then ln -sfn ~/Documents/Projects/chauffeur/skills ~/.config/chauffeur/skills; fi"
 }

@@ -1,4 +1,5 @@
 {
   "install_path": "~/.config/fish",
-  "post_install": "exec fish"
+  "post_install": "exec fish",
+  "linux": { "post_install": "" }
 }
