@@ -1,5 +1,5 @@
 # Opens Kitty
-alt - return : open -a Kitty
+alt - return : open -a Rex
 
 # Show system statistics
 fn + lalt - 1 : "${HOME}"/.config/yabai/scripts/show_cpu.sh
