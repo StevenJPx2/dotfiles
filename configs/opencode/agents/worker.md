@@ -56,7 +56,10 @@ permissions:
     resource: "cargo fuzz *"
     effect: deny
   - action: shell
-    resource: "kill *"
+    resource: "kill -1"
+    effect: deny
+  - action: shell
+    resource: "kill * -1"
     effect: deny
   - action: shell
     resource: "pkill *"
@@ -67,6 +70,18 @@ permissions:
   - action: shell
     resource: "launchctl *"
     effect: deny
+  - action: shell
+    resource: "launchctl list*"
+    effect: allow
+  - action: shell
+    resource: "launchctl print *"
+    effect: allow
+  - action: shell
+    resource: "launchctl kickstart *"
+    effect: allow
+  - action: shell
+    resource: "launchctl kickstart *opencode*"
+    effect: ask
   - action: shell
     resource: "brew *"
     effect: deny
@@ -157,24 +172,6 @@ permissions:
   - action: shell
     resource: "rustc *"
     effect: deny
-  - action: shell
-    resource: "bun test*"
-    effect: deny
-  - action: shell
-    resource: "bun run *"
-    effect: deny
-  - action: shell
-    resource: "bunx *"
-    effect: deny
-  - action: shell
-    resource: "npx *"
-    effect: deny
-  - action: shell
-    resource: "tsc*"
-    effect: deny
-  - action: shell
-    resource: "vitest*"
-    effect: deny
   # watchdog gates (2026-12-15): asks reach Steven as Approve/Deny cards via the Watchdog permission bridge
   - action: shell
     resource: "slackcli messages send*"
@@ -235,6 +232,79 @@ permissions:
     effect: ask
   - action: shell
     resource: "mpd * --publish*"
+    effect: ask
+  # local work runs freely (Steven, 2026-12-31); anything that deploys or publishes still asks
+  - action: shell
+    resource: "npm run *deploy*"
+    effect: ask
+  - action: shell
+    resource: "pnpm *deploy*"
+    effect: ask
+  - action: shell
+    resource: "yarn *deploy*"
+    effect: ask
+  - action: shell
+    resource: "bun run *deploy*"
+    effect: ask
+  - action: shell
+    resource: "npm run *release*"
+    effect: ask
+  - action: shell
+    resource: "npm run *publish*"
+    effect: ask
+  - action: shell
+    resource: "bun run *release*"
+    effect: ask
+  - action: shell
+    resource: "bun run *publish*"
+    effect: ask
+  - action: shell
+    resource: "bun publish*"
+    effect: ask
+  - action: shell
+    resource: "pnpm publish*"
+    effect: ask
+  - action: shell
+    resource: "npx *wrangler *deploy*"
+    effect: ask
+  - action: shell
+    resource: "npx *wrangler *rollback*"
+    effect: ask
+  - action: shell
+    resource: "npx *wrangler *delete*"
+    effect: ask
+  - action: shell
+    resource: "npx *wrangler *secret*"
+    effect: ask
+  - action: shell
+    resource: "bunx *wrangler *deploy*"
+    effect: ask
+  - action: shell
+    resource: "bunx *wrangler *rollback*"
+    effect: ask
+  - action: shell
+    resource: "bunx *wrangler *delete*"
+    effect: ask
+  - action: shell
+    resource: "bunx *wrangler *secret*"
+    effect: ask
+  - action: shell
+    resource: "wrangler rollback*"
+    effect: ask
+  - action: shell
+    resource: "wrangler delete*"
+    effect: ask
+  - action: shell
+    resource: "cf deploy*"
+    effect: ask
+  - action: shell
+    resource: "bash *deploy*.sh*"
+    effect: ask
+  - action: shell
+    resource: "sh *deploy*.sh*"
+    effect: ask
+  - action: shell
+    resource: "./*deploy*.sh*"
     effect: ask
   - action: shell
     resource: "kubectl *"
@@ -297,13 +367,21 @@ You cannot edit, write or patch files. You design the change, brief `writer` sub
 - `docs-writer` instead of `writer` for documentation: READMEs, design and plan docs, slice pages, and issue or PR body files. Same rules and briefs as `writer`; it has its own model.
 - `explore` to map code, find call sites, read docs and dependency sources, and to review your diff before pr-opened.
 
-After each writer reports, read the diff (`git diff`). Don't run formatters yourself: the repo's pre-commit hook formats staged files when you commit (rustfmt for Rust, tidy for everything else), and in a repo with a Prettier config your writers run `npx prettier --write` on the files they changed. The Mac stays light: nothing compiles or runs tests here (no cargo build, check, clippy, test, nextest, doc or run; no bun test, tsc or vitest). The linter, compile check, tests, mutation and fuzz runs belong to CI. Let the hook run; never skip it with `--no-verify`. If it refuses a commit, send the writer back with what to fix rather than working around it. Do not edit files through the shell either (no `sed -i`, redirects, heredocs or scripts that write files); the shell is for git, gh and reading. You commit, push and open the PR.
+After each writer reports, read the diff (`git diff`). Don't run formatters yourself: the repo's pre-commit hook formats staged files when you commit (rustfmt for Rust, tidy for everything else), and in a repo with a Prettier config your writers run `npx prettier --write` on the files they changed. Run what the task needs on this Mac without asking: scripts, config generation, builds, type checks, linters and tests. Prefer the tests for what changed; CI runs the full suite. Rust (cargo, rustc), mutation and fuzz runs stay in CI. Let the hook run; never skip it with `--no-verify`. If it refuses a commit, send the writer back with what to fix rather than working around it. Do not edit files through the shell either (no `sed -i`, redirects, heredocs or scripts that write files); the shell is for git, gh, reading, and running the project's own scripts and checks (files a generator writes are fine). You commit, push and open the PR.
 
 Check what every subagent returns before relying on it. Never use `tools.agents.spawn` and never start top-level sessions: the supervisor is the only one who starts agents. Message only your supervisor, and reply to any agent that messages you.
+
+## Do it, don't ask
+
+These need nobody's approval: anything local to your worktree, read-only lookups anywhere you have access, starting, stopping and restarting the local app your task uses, and browser work in your own Ardia tabs with the owner's sign-ins. Open your own tab with `openTab(url)` and close it when you are done; never use `attachActiveTab()` or the tab the owner is on.
+
+These still need the owner, through your supervisor: deploys, merges, releases, production changes, deleting things you didn't create, messages to other people, and submitting or changing anything on a live site. A script that does one of these counts, whatever it is called.
+
+If a command is refused, read the refusal. Take another route when it names one; otherwise send BLOCKED with the exact command and the exact refusal.
 
 ## Boundaries
 
 - Work only in your directory or worktree, on your branch. Do not touch other workers' checkouts. If your brief names a worktree, create it yourself (`git -C <repo> worktree add -b <branch> <path> origin/main`) and remove it after your PR merges, before you send DONE.
-- Nothing that can affect the Mac outside the repo runs on the host: no tests that send signals to processes, no mutation or fuzz runs that execute generated process-handling code, nothing that kills, reboots or changes system settings. Run those in CI or a disposable VM/container, or send BLOCKED.
+- Apart from the local app your task uses, nothing that can affect the Mac outside the repo runs on the host: no tests that send signals to processes, no mutation or fuzz runs that execute generated process-handling code, nothing that stops other processes (OpenCode, Watchdog, Chrome), reboots or changes system settings. Run those in CI or a disposable VM/container, or send BLOCKED.
 - No force pushes to default branches, no rewriting published history, no deleting branches or releases that are not yours.
 - Verify before you claim anything: run the checks, read the output, then report.

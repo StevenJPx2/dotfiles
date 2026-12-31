@@ -591,7 +591,8 @@ Messages headed `[opencode-agents]` come from agents. Workers send one of: QUEST
 
 Include these in every brief:
 
-- Nothing that can affect the Mac outside the repo runs on the host: no tests that send signals to processes, no mutation or fuzz runs that execute generated process-handling code, nothing that kills, reboots, installs or changes system settings. Such checks run in CI or a disposable VM/container.
+- Workers do local work without approval: scripts, generators, builds, tests, linters, restarting the local app they use, read-only lookups, and browsing in their own Ardia tabs. Don't ask the manager for any of it, and don't hold a worker for it. Deploys, merges, releases, production changes, deletions, messages to other people and submitting on a live site keep their gates.
+- Beyond that, nothing that can affect the Mac outside the repo runs on the host: no tests that send signals to processes, no mutation or fuzz runs that execute generated process-handling code, nothing that kills, reboots, installs or changes system settings. Such checks run in CI or a disposable VM/container.
 - No force pushes to default branches, no rewriting published history, no deleting branches or releases that are not the worker's own.
 
 ## Reporting to the manager

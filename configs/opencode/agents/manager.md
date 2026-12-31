@@ -345,6 +345,9 @@ permissions:
     effect: allow
   - action: shell
     resource: "launchctl kickstart *"
+    effect: allow
+  - action: shell
+    resource: "launchctl kickstart *opencode*"
     effect: ask
   - action: shell
     resource: "sed *-i*"

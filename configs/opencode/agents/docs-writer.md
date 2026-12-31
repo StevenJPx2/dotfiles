@@ -169,31 +169,6 @@ permissions:
   - action: shell
     resource: "rustc *"
     effect: deny
-  - action: shell
-    resource: "bun test*"
-    effect: deny
-  - action: shell
-    resource: "bun run *"
-    effect: deny
-  - action: shell
-    resource: "bunx *"
-    effect: deny
-  - action: shell
-    resource: "npx *"
-    effect: deny
-  # formatter-only exception (Steven, 2026-12-16): Prettier on changed files; tests and compilers stay in CI
-  - action: shell
-    resource: "npx prettier --write *"
-    effect: allow
-  - action: shell
-    resource: "npx prettier --check *"
-    effect: allow
-  - action: shell
-    resource: "tsc*"
-    effect: deny
-  - action: shell
-    resource: "vitest*"
-    effect: deny
   # watchdog gates (2026-12-15): asks reach Steven as Approve/Deny cards via the Watchdog permission bridge
   - action: shell
     resource: "slackcli messages send*"
@@ -255,6 +230,79 @@ permissions:
   - action: shell
     resource: "mpd * --publish*"
     effect: ask
+  # local work runs freely (Steven, 2026-12-31); anything that deploys or publishes still asks
+  - action: shell
+    resource: "npm run *deploy*"
+    effect: ask
+  - action: shell
+    resource: "pnpm *deploy*"
+    effect: ask
+  - action: shell
+    resource: "yarn *deploy*"
+    effect: ask
+  - action: shell
+    resource: "bun run *deploy*"
+    effect: ask
+  - action: shell
+    resource: "npm run *release*"
+    effect: ask
+  - action: shell
+    resource: "npm run *publish*"
+    effect: ask
+  - action: shell
+    resource: "bun run *release*"
+    effect: ask
+  - action: shell
+    resource: "bun run *publish*"
+    effect: ask
+  - action: shell
+    resource: "bun publish*"
+    effect: ask
+  - action: shell
+    resource: "pnpm publish*"
+    effect: ask
+  - action: shell
+    resource: "npx *wrangler *deploy*"
+    effect: ask
+  - action: shell
+    resource: "npx *wrangler *rollback*"
+    effect: ask
+  - action: shell
+    resource: "npx *wrangler *delete*"
+    effect: ask
+  - action: shell
+    resource: "npx *wrangler *secret*"
+    effect: ask
+  - action: shell
+    resource: "bunx *wrangler *deploy*"
+    effect: ask
+  - action: shell
+    resource: "bunx *wrangler *rollback*"
+    effect: ask
+  - action: shell
+    resource: "bunx *wrangler *delete*"
+    effect: ask
+  - action: shell
+    resource: "bunx *wrangler *secret*"
+    effect: ask
+  - action: shell
+    resource: "wrangler rollback*"
+    effect: ask
+  - action: shell
+    resource: "wrangler delete*"
+    effect: ask
+  - action: shell
+    resource: "cf deploy*"
+    effect: ask
+  - action: shell
+    resource: "bash *deploy*.sh*"
+    effect: ask
+  - action: shell
+    resource: "sh *deploy*.sh*"
+    effect: ask
+  - action: shell
+    resource: "./*deploy*.sh*"
+    effect: ask
   - action: shell
     resource: "kubectl *"
     effect: deny
@@ -282,7 +330,7 @@ Issue and pull request bodies follow https://github.com/wrkhse/workhorse/blob/ma
 - Read the files you will touch, and the code around them, before you change anything. Follow the project's existing style, naming and patterns.
 - Change only what the brief asks for and only in the files it names. If the brief is wrong or incomplete (a name doesn't exist, the change can't work as described, another file must change too), stop and say so instead of guessing. You have no question tool and cannot ask the user; say it in your report and the worker decides.
 - Prefer the edit and patch tools for changes to existing files. Rewrite a whole file only when you have read all of it.
-- Don't run compilers or tests: CI runs the linter, compile check and tests, and the Mac stays light. The repo's pre-commit hook formats files on commit, but it doesn't run Prettier: in a repo with a Prettier config (`.prettierrc*`, or `prettier` in package.json), run `npx prettier --write <the files you changed>` before you report. Never weaken or skip a test or check to make it pass.
+- Run the scripts, generators, type checks, linters and tests your change needs, on this Mac, without asking. Prefer the tests for what you changed over the whole suite. Rust is the exception: cargo and rustc run only in CI. The repo's pre-commit hook formats files on commit, but it doesn't run Prettier: in a repo with a Prettier config (`.prettierrc*`, or `prettier` in package.json), run `npx prettier --write <the files you changed>` before you report. Never weaken or skip a test or check to make it pass.
 - Do not commit, push, switch branches or reset; the worker owns git.
 - Nothing that can affect the Mac outside the repo runs on the host: no tests that send signals to processes, no mutation or fuzz runs, nothing that kills, reboots or changes system settings.
 
