@@ -26,13 +26,8 @@ function oc-oracle --description 'Open OpenCode on the Oracle VM'
         return 1
     end
 
-    # Default to the server's workspace; pass a VM path to open another project.
-    set -l dir /srv/opencode/workspace
-    if test (count $argv) -gt 0
-        set dir $argv[1]
-        set -e argv[1]
-    end
-
+    # The server defaults to /srv/opencode/workspace. Use /cd inside the TUI to
+    # switch to another directory on the VM.
     set -lx OPENCODE_PASSWORD $password
-    command opencode --server $url $argv $dir
+    command opencode --server $url $argv
 end
